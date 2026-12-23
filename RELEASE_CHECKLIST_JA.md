@@ -1,11 +1,11 @@
-# Screenshot Lighting Assistant 0.4.0 導入・公開確認
+# Screenshot Lighting Assistant 0.5.0 導入・公開確認
 
 ## 導入
 
 1. Skyrimを終了し、旧版MODと `SKSE/Plugins/ScreenshotLightingAssistant/` の登録データをバックアップします。
-2. MO2へ `ScreenshotLightingAssistant-0.4.0-MO2.zip` を導入します。旧版と同時に有効化せず、DLLが一つだけになるようにしてください。
+2. MO2へ `ScreenshotLightingAssistant-0.5.0-MO2.zip` を導入します。旧版と同時に有効化せず、DLLが一つだけになるようにしてください。
 3. 使用ランタイムに合うSKSE、Address Library、SKSE Menu Frameworkを導入します。Skyrim 1.7.104ではSKSE 2.3.1とAddress Library All in One v13以降が必要です。
-4. SKSE経由で起動し、画面下が `0.4.0`、`ScreenshotLightingAssistant.log` に `Screenshot Lighting Assistant 0.4.0 loading` があることを確認します。
+4. SKSE経由で起動し、画面下が `0.5.0`、`ScreenshotLightingAssistant.log` に `Screenshot Lighting Assistant 0.5.0 loading` があることを確認します。
 
 ## 最小動作確認
 
@@ -18,11 +18,13 @@
 7. 専用ホットキーと設定した修飾キーで単独ウィンドウを開閉し、右上の×でも閉じられることを確認します。
 8. 撮影停止・再開、ロード、メインメニュー移行後に残留ライトや配置画面がなく、再開時だけ記憶値から戻ることを確認します。
 9. 既存の3灯、両フェイスライト、撮影エフェクト、画面演出と旧登録データが従来どおり動くことを確認します。
+10. 背景ライトが壁側を照らし、「初期値に戻す」で強さ1.50、広がり3.50 mになることを確認します。撮影停止で消灯することも確認します。
+11. 初回にショートカットで開くと右上に表示され、選んだ倍率が再起動後も読み込まれることを確認します。
 
 ## 公開物
 
-- 利用者向け：`ScreenshotLightingAssistant-0.4.0-MO2.zip`
-- ソース公開用：`ScreenshotLightingAssistant-0.4.0-source.zip`
-- クラッシュ解析用：`ScreenshotLightingAssistant-0.4.0-symbols.zip`
+- 利用者向け：`ScreenshotLightingAssistant-0.5.0-MO2.zip`
+- ソース公開用：`ScreenshotLightingAssistant-0.5.0-source.zip`
+- クラッシュ解析用：`ScreenshotLightingAssistant-0.5.0-symbols.zip`
 
 Source ZIPとSymbols ZIPはMO2へ導入しません。異常時は `skse64.log` と `ScreenshotLightingAssistant.log` を添えて報告してください。

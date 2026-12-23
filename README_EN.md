@@ -1,6 +1,12 @@
-# Screenshot Lighting Assistant 0.4.0
+# Screenshot Lighting Assistant 0.5.0
 
 Photography lighting for Skyrim SE/AE with three subject-relative lights, a fourth screen-placement light, an independent photography face fill, and an optional persistent player face light.
+
+## Version 0.5.0
+
+- Added **BG Light**, a separate spotlight that lights the wall or backdrop behind the subject. Open its controls to the left of the Free Light camera icon. Adjust strength, reach, color and position.
+- The standalone window opens in the upper right on first use. Choose 70%, 80%, 90% or 100% in the UI size menu. The selected scale is saved between game launches.
+- Improved standalone hotkey detection for the colon key on Japanese keyboards, including during regular gameplay.
 
 ## Version 0.4.0
 

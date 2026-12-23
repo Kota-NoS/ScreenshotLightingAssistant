@@ -13,8 +13,10 @@
 #include "Localization.h"
 #include "StorageLocation.h"
 #include "ScreenOverlaySettings.h"
+#include "ToolWindowScale.h"
 #include <cstdarg>
 #include <cstdio>
+#include <initializer_list>
 
 #include <SKSEMenuFramework.h>
 #include <format>
@@ -44,6 +46,8 @@ namespace ScreenshotLightingAssistant::UI
             { "left", 180.0F },
             { "left_back", 225.0F },
         } };
+        constexpr float kMinimumDirectionWidth = 310.0F;
+        constexpr float kLightColumnGap = 14.0F;
 
         LightingEditor g_editor;
         PresetPicker g_presetPicker;
@@ -52,6 +56,8 @@ namespace ScreenshotLightingAssistant::UI
         bool g_registered{ false };
         bool g_positionWindowOpen{ false };
         bool g_focusPositionWindow{ false };
+        bool g_backgroundLightWindowOpen{};
+        bool g_focusBackgroundLightWindow{};
         bool g_persistentFaceWindowOpen{ false };
         bool g_focusPersistentFaceWindow{ false };
         bool g_photoEffectWindowOpen{ false };
@@ -70,6 +76,12 @@ namespace ScreenshotLightingAssistant::UI
         SKSEMenuFramework::Model::WindowInterface* g_screenPlacementWindow{};
         SKSEMenuFramework::Model::WindowInterface* g_toolWindow{};
         bool g_toolWindowWasOpen{};
+        int g_toolWindowPercent{100};
+        std::filesystem::path g_toolWindowScalePath;
+        const char* g_toolWindowScaleError{};
+        std::optional<ImVec2> g_toolWindowReferenceSize;
+        std::optional<ImVec2> g_toolWindowLastSize;
+        float g_appliedToolWindowScale{1.0F};
         bool g_returnToMainAfterScreenPlacement{};
         bool g_returnToToolWindowAfterScreenPlacement{};
         bool g_editScreenPlacement{};
@@ -199,7 +211,8 @@ namespace ScreenshotLightingAssistant::UI
             ImGuiMCP::ImDrawListManager::AddCircle(a_drawList, { a_center.x, a_center.y + 1.0F * scale }, 3.0F * scale, white, 16, 1.5F * scale);
         }
 
-        void DrawOccupants(ImDrawList* drawList, const ImVec2& center, float radius, const Scene& scene, int direction, float diagramScale = 1.0F)
+        void DrawOccupants(ImDrawList* drawList, const ImVec2& center, float radius, const Scene& scene, int direction,
+            float diagramScale, float toolScale)
         {
             int count = 0;
             for (int slot = 0; slot < 3; ++slot) {
@@ -218,7 +231,8 @@ namespace ScreenshotLightingAssistant::UI
                 const auto label = std::to_string(slot + 1);
                 // Constrain height as well as width so clustered digits stay inside badges.
                 const auto size = ImGuiMCP::CalcTextSize(label.c_str());
-                const float scale = std::min({diagramScale, badge.radius * 1.45F / size.y, badge.radius * 1.25F / size.x});
+                const float scale = std::min({diagramScale / toolScale, badge.radius * 1.45F / size.y,
+                    badge.radius * 1.25F / size.x});
                 ImGuiMCP::ImDrawListManager::AddText(drawList, ImGuiMCP::GetFont(), ImGuiMCP::GetFontSize() * scale,
                     {point.x - size.x * scale * .5F, point.y - size.y * scale * .5F}, numberColor, label.c_str());
                 if (!light.enabled) {
@@ -230,9 +244,9 @@ namespace ScreenshotLightingAssistant::UI
         }
 
         void DrawDirectionDiagram(const Scene& a_scene, const ImVec2& origin, float canvasSize, bool a_interactive,
-            std::optional<bool> a_screenPlacementEnabled = std::nullopt)
+            std::optional<bool> a_screenPlacementEnabled = std::nullopt, float toolScale = 1.0F)
         {
-            const float diagramScale = a_interactive ? 1.0F : PresetDiagramScale(canvasSize);
+            const float diagramScale = a_interactive ? toolScale : PresetDiagramScale(canvasSize);
             const float ringRadius = canvasSize * 0.36F;
             const ImVec2 center{ origin.x + canvasSize * 0.5F, origin.y + canvasSize * 0.5F };
             auto* drawList = ImGuiMCP::GetWindowDrawList();
@@ -243,7 +257,8 @@ namespace ScreenshotLightingAssistant::UI
                 const int count = static_cast<int>(std::count_if(a_scene.begin(), a_scene.end(), [&](const auto& light) {
                     return light.placed && light.direction == static_cast<int>(index);
                 }));
-                const float nodeRadius = DiagramNodeRadius(a_interactive ? canvasSize : kPresetDiagramReferenceSize, count) * diagramScale;
+                const float nodeRadius = DiagramNodeRadius(
+                    a_interactive ? canvasSize / toolScale : kPresetDiagramReferenceSize, count) * diagramScale;
                 const auto& direction = kDirections[index];
                 const float angle = direction.angleDegrees * std::numbers::pi_v<float> / 180.0F;
                 const ImVec2 nodeCenter{
@@ -289,14 +304,15 @@ namespace ScreenshotLightingAssistant::UI
                 const bool selected = a_interactive &&
                     g_editor.CurrentLight().direction == static_cast<int>(index);
                 if (selected) {
-                    ImGuiMCP::ImDrawListManager::AddCircleFilled(drawList, nodeCenter, nodeRadius + 4.0F, Color(235, 165, 45, 45), 48);
+                    ImGuiMCP::ImDrawListManager::AddCircleFilled(drawList, nodeCenter, nodeRadius + 4.0F * toolScale, Color(235, 165, 45, 45), 48);
                 }
                 const auto fill = hovered ? Color(43, 55, 69) : Color(26, 33, 43);
                 const auto outline = selected ? Color(255, 202, 102) : (hovered ? Color(107, 139, 166) : Color(78, 94, 111));
                 ImGuiMCP::ImDrawListManager::AddCircleFilled(drawList, nodeCenter, nodeRadius, fill, 48);
-                ImGuiMCP::ImDrawListManager::AddCircle(drawList, nodeCenter, nodeRadius, outline, 48, selected ? 2.0F : diagramScale);
+                ImGuiMCP::ImDrawListManager::AddCircle(drawList, nodeCenter, nodeRadius, outline, 48,
+                    selected ? 2.0F * toolScale : diagramScale);
 
-                DrawOccupants(drawList, nodeCenter, nodeRadius, a_scene, static_cast<int>(index), diagramScale);
+                DrawOccupants(drawList, nodeCenter, nodeRadius, a_scene, static_cast<int>(index), diagramScale, toolScale);
                 for (const auto& light : a_scene) {
                     if (light.placed && light.direction == static_cast<int>(index) && HasFinePosition(light.fine)) {
                         ImGuiMCP::ImDrawListManager::AddCircleFilled(drawList,
@@ -307,12 +323,14 @@ namespace ScreenshotLightingAssistant::UI
                 }
             }
 
-            const float centerRadius = std::min(44.0F, (a_interactive ? canvasSize : kPresetDiagramReferenceSize) * 0.13F) * diagramScale;
+            const float centerRadius = std::min(44.0F,
+                (a_interactive ? canvasSize / toolScale : kPresetDiagramReferenceSize) * 0.13F) * diagramScale;
             ImGuiMCP::ImDrawListManager::AddCircleFilled(drawList, center, centerRadius * 1.25F, Color(39, 48, 59), 64);
             ImGuiMCP::ImDrawListManager::AddCircleFilled(drawList, center, centerRadius, Color(4, 8, 13), 64);
             ImGuiMCP::ImDrawListManager::AddCircle(drawList, center, centerRadius, Color(111, 133, 156), 64, 2.0F * diagramScale);
             const float lineOffset = a_interactive ? ImGuiMCP::GetFontSize() * 0.52F : 0.0F;
-            DrawCenteredText(drawList, { center.x, center.y - lineOffset }, Tr("対象"), Color(238, 243, 248), centerRadius * 1.6F, diagramScale);
+            DrawCenteredText(drawList, { center.x, center.y - lineOffset }, Tr("対象"), Color(238, 243, 248),
+                centerRadius * 1.6F, diagramScale / toolScale);
             if (a_interactive) {
                 DrawCenteredText(drawList, { center.x, center.y + lineOffset }, "Actor", Color(152, 189, 220), centerRadius * 1.6F);
             }
@@ -339,10 +357,12 @@ namespace ScreenshotLightingAssistant::UI
 
         float ButtonWidth(const char* a_label);
         void DrawPositionWindowButton();
-        void DrawScreenPlacementLauncher(const RuntimeLight::View& runtime, const ImVec2& center);
+        void DrawDiagramLaunchers(const RuntimeLight::View& runtime, const ImVec2& center, float left, float scale);
         void UpdateScreenPlacementInteraction(bool controlsCaptureMouse = false);
         void __stdcall RenderScreenPlacementWindow();
         void __stdcall Render();
+        class ToolWindowStyle;
+        void RenderLighting(float scale, const ToolWindowStyle* standalone);
         void __stdcall RenderToolWindow();
         void __stdcall ProcessToolWindowToggle();
 
@@ -450,9 +470,9 @@ namespace ScreenshotLightingAssistant::UI
             return clicked;
         }
 
-        void DrawFaceControls(const ImVec2& origin, float canvas, bool& anyActive)
+        void DrawFaceControls(const ImVec2& origin, float canvas, bool& anyActive, float scale)
         {
-            const auto layout = CalculateFaceControls(canvas);
+            const auto layout = CalculateFaceControls(canvas, scale);
             auto* drawList = ImGuiMCP::GetWindowDrawList();
             const auto iconButton = [&](const char* id, const WindowRectangle& rect, bool selected) {
                 const ImVec2 top{ origin.x + rect.x, origin.y + rect.y };
@@ -461,22 +481,24 @@ namespace ScreenshotLightingAssistant::UI
                 const bool hovered = ImGuiMCP::IsItemHovered() || ImGuiMCP::IsItemFocused();
                 const ImVec2 end{ top.x + rect.width, top.y + rect.height };
                 ImGuiMCP::ImDrawListManager::AddRectFilled(drawList, top, end,
-                    selected ? Color(112, 80, 32) : hovered ? Color(43, 55, 69) : Color(26, 33, 43), 4.0F, 0);
+                    selected ? Color(112, 80, 32) : hovered ? Color(43, 55, 69) : Color(26, 33, 43), 4.0F * scale, 0);
                 ImGuiMCP::ImDrawListManager::AddRect(drawList, top, end,
-                    selected ? Color(255, 202, 102) : hovered ? Color(150, 189, 220) : Color(78, 94, 111), 4.0F, 0, 1.5F);
+                    selected ? Color(255, 202, 102) : hovered ? Color(150, 189, 220) : Color(78, 94, 111), 4.0F * scale, 0, 1.5F * scale);
                 return clicked;
             };
             if (iconButton("##face_power", layout.toggle, g_editor.GetScene().face.enabled)) {
                 g_editor.ToggleFaceLight();
             }
-            const ImVec2 face{ origin.x + layout.toggle.x + 16.0F, origin.y + layout.toggle.y + 16.0F };
+            const ImVec2 face{ origin.x + layout.toggle.x + layout.toggle.width * .5F,
+                origin.y + layout.toggle.y + layout.toggle.height * .5F };
+            const auto facePoint = [&](float x, float y) { return ImVec2{face.x + x * scale, face.y + y * scale}; };
             const auto tint = g_editor.GetScene().face.enabled ? Color(255, 224, 155) : Color(137, 151, 167);
-            ImGuiMCP::ImDrawListManager::AddCircle(drawList, { face.x, face.y - 4.0F }, 6.0F, tint, 24, 1.5F);
-            ImGuiMCP::ImDrawListManager::AddLine(drawList, { face.x - 10.0F, face.y + 9.0F }, { face.x - 5.0F, face.y + 3.0F }, tint, 1.5F);
-            ImGuiMCP::ImDrawListManager::AddLine(drawList, { face.x - 5.0F, face.y + 3.0F }, { face.x + 5.0F, face.y + 3.0F }, tint, 1.5F);
-            ImGuiMCP::ImDrawListManager::AddLine(drawList, { face.x + 5.0F, face.y + 3.0F }, { face.x + 10.0F, face.y + 9.0F }, tint, 1.5F);
+            ImGuiMCP::ImDrawListManager::AddCircle(drawList, facePoint(0, -4), 6.0F * scale, tint, 24, 1.5F * scale);
+            ImGuiMCP::ImDrawListManager::AddLine(drawList, facePoint(-10, 9), facePoint(-5, 3), tint, 1.5F * scale);
+            ImGuiMCP::ImDrawListManager::AddLine(drawList, facePoint(-5, 3), facePoint(5, 3), tint, 1.5F * scale);
+            ImGuiMCP::ImDrawListManager::AddLine(drawList, facePoint(5, 3), facePoint(10, 9), tint, 1.5F * scale);
             if (!g_editor.GetScene().face.enabled) {
-                ImGuiMCP::ImDrawListManager::AddLine(drawList, { face.x - 11.0F, face.y + 11.0F }, { face.x + 11.0F, face.y - 11.0F }, tint, 1.5F);
+                ImGuiMCP::ImDrawListManager::AddLine(drawList, facePoint(-11, 11), facePoint(11, -11), tint, 1.5F * scale);
             }
             if (ImGuiMCP::IsItemHovered()) {
                 const auto& color = g_editor.GetScene().face.tint;
@@ -489,11 +511,14 @@ namespace ScreenshotLightingAssistant::UI
                 g_editor.FinishNumericEdit();
                 ImGuiMCP::OpenPopup("face_settings");
             }
-            const ImVec2 settings{ origin.x + layout.settings.x + 16.0F, origin.y + layout.settings.y + 16.0F };
+            const ImVec2 settings{ origin.x + layout.settings.x + layout.settings.width * .5F,
+                origin.y + layout.settings.y + layout.settings.height * .5F };
             for (int row = 0; row < 3; ++row) {
-                const float y = settings.y + (row - 1) * 7.0F;
-                ImGuiMCP::ImDrawListManager::AddLine(drawList, { settings.x - 10.0F, y }, { settings.x + 10.0F, y }, Color(180, 201, 218), 1.5F);
-                ImGuiMCP::ImDrawListManager::AddCircleFilled(drawList, { settings.x + (row % 2 ? 4.0F : -4.0F), y }, 2.5F, Color(180, 201, 218), 12);
+                const float y = settings.y + (row - 1) * 7.0F * scale;
+                ImGuiMCP::ImDrawListManager::AddLine(drawList, { settings.x - 10.0F * scale, y },
+                    { settings.x + 10.0F * scale, y }, Color(180, 201, 218), 1.5F * scale);
+                ImGuiMCP::ImDrawListManager::AddCircleFilled(drawList,
+                    { settings.x + (row % 2 ? 4.0F : -4.0F) * scale, y }, 2.5F * scale, Color(180, 201, 218), 12);
             }
             if (ImGuiMCP::IsItemHovered()) { Tooltip(Tr("フェイスライトの配置基準・色・強さ・光の範囲・上下を調整します。開くだけでは点灯・設定を変えません。")); }
             if (ImGuiMCP::BeginPopup("face_settings")) {
@@ -578,16 +603,15 @@ namespace ScreenshotLightingAssistant::UI
             }
         }
 
-        void DrawDirectionSelector(float a_canvasSize, bool& anyActive, const RuntimeLight::View& runtime)
+        void DrawDirectionSelector(float a_canvasSize, bool& anyActive, const RuntimeLight::View& runtime, float scale)
         {
-            const float canvasSize = std::clamp(a_canvasSize, 310.0F, 430.0F);
+            const float canvasSize = std::clamp(a_canvasSize, kMinimumDirectionWidth * scale, 430.0F * scale);
             const auto origin = ImGuiMCP::GetCursorScreenPos();
-            DrawDirectionDiagram(g_editor.GetScene(), origin, canvasSize, true);
-            DrawFaceControls(origin, canvasSize, anyActive);
-            const auto footer = CalculateDiagramFooter(canvasSize, ImGuiMCP::GetFrameHeight());
-            DrawScreenPlacementLauncher(runtime,
-                { origin.x + footer.cameraX, origin.y + footer.cameraY });
-            // Reserve the camera row, followed by the left-column action row.
+            DrawDirectionDiagram(g_editor.GetScene(), origin, canvasSize, true, std::nullopt, scale);
+            DrawFaceControls(origin, canvasSize, anyActive, scale);
+            const auto footer = CalculateDiagramFooter(canvasSize, ImGuiMCP::GetFrameHeight(), scale);
+            DrawDiagramLaunchers(runtime, { origin.x + footer.cameraX, origin.y + footer.cameraY }, origin.x, scale);
+            // Reserve the launcher row, followed by the left-column action row.
             ImGuiMCP::SetCursorScreenPos({ origin.x, origin.y + footer.height });
             ImGuiMCP::Dummy({ canvasSize, 0.0F });
         }
@@ -750,7 +774,7 @@ namespace ScreenshotLightingAssistant::UI
             }
         }
 
-        void DrawSlotSelector(float a_width, const char* a_title = Tr("1. 位置"))
+        void DrawSlotSelector(float a_width, const char* a_title = Tr("1. 位置"), float scale = 1.0F)
         {
             ImGuiMCP::AlignTextToFramePadding();
             ImGuiMCP::TextUnformatted(a_title);
@@ -758,10 +782,10 @@ namespace ScreenshotLightingAssistant::UI
                 Tooltip(Tr("ライトのある丸 : 編集対象を選択 / 空いた丸 : 移動\n重ねて移動 : 移動元の番号を選び、移動先の丸を右クリック\n上の番号でも編集対象を選べます。番号選択で丸の操作ルールは変わりません。"));
             }
             const float slotWidth = std::max(ImGuiMCP::GetFrameHeight(), ButtonWidth("3"));
-            const float powerWidth = std::max(22.0F, ImGuiMCP::GetFrameHeight() * 0.65F);
-            constexpr float innerGap = 3.0F;
+            const float powerWidth = std::max(22.0F * scale, ImGuiMCP::GetFrameHeight() * 0.65F);
+            const float innerGap = 3.0F * scale;
             const float spacing = ImGuiMCP::GetStyle()->ItemSpacing.x;
-            const float groupGap = LightSlotGroupGap(ImGuiMCP::GetFontSize(), spacing);
+            const float groupGap = LightSlotGroupGap(ImGuiMCP::GetFontSize(), spacing, scale);
             const float pairWidth = slotWidth + powerWidth + innerGap;
             const bool besideTitle = LightSlotRowWidth(ImGuiMCP::CalcTextSize(a_title).x, pairWidth, spacing, groupGap) <= a_width;
             const int pairsPerRow = besideTitle ? 3 : std::clamp(static_cast<int>((a_width + groupGap) / (pairWidth + groupGap)), 1, 3);
@@ -888,7 +912,24 @@ namespace ScreenshotLightingAssistant::UI
             return true;
         }
 
-        void DrawScreenPlacementLauncher(const RuntimeLight::View& runtime, const ImVec2& center)
+        void DrawBackgroundLightLauncher(const RuntimeLight::View& runtime, const ImVec2& position, float width)
+        {
+            const char* label = Tr("背景ライト###sla_background_launcher");
+            if (ButtonWidth(label) > width) { label = Tr("背景###sla_background_launcher"); }
+            if (ButtonWidth(label) > width) { return; }
+
+            ImGuiMCP::SetCursorScreenPos(position);
+            if (SelectableButton(label, runtime.backgroundLightActive)) {
+                g_editor.FinishNumericEdit();
+                g_backgroundLightWindowOpen = true;
+                g_focusBackgroundLightWindow = true;
+            }
+            if (ImGuiMCP::IsItemHovered() || ImGuiMCP::IsItemFocused()) {
+                Tooltip(Tr("背景ライト"));
+            }
+        }
+
+        void DrawDiagramLaunchers(const RuntimeLight::View& runtime, const ImVec2& center, float left, float scale)
         {
             const auto activeManual = ActiveManualLightCount(runtime.session);
             const bool remembered = runtime.screenPlacement.settingsRemembered &&
@@ -898,9 +939,10 @@ namespace ScreenshotLightingAssistant::UI
             const bool canEnable = remembered && runtime.session.ready && !runtime.session.blocked &&
                 (!runtime.session.running || runtime.screenPlacement.enabled || activeManual < kManualLightCount);
             const float size = ImGuiMCP::GetFrameHeight();
-            constexpr float gap = 3.0F;
+            const float gap = 3.0F * scale;
             const float totalWidth = size * 2.0F + gap;
             const ImVec2 top{center.x - totalWidth * .5F, center.y - size * .5F};
+            DrawBackgroundLightLauncher(runtime, {left, top.y}, top.x - left - ImGuiMCP::GetStyle()->ItemSpacing.x);
             ImGuiMCP::SetCursorScreenPos(top);
             ImGuiMCP::BeginDisabled(!remembered && !canCreate);
             const bool clicked = ImGuiMCP::InvisibleButton("##screen_placement_light", {size, size});
@@ -912,12 +954,12 @@ namespace ScreenshotLightingAssistant::UI
             const bool selected = remembered && g_editScreenPlacement;
             ImGuiMCP::ImDrawListManager::AddRectFilled(draw, top, end,
                 (!remembered && !canCreate) ? Color(18, 23, 30) : selected ? Color(112, 80, 32) :
-                hovered ? Color(43, 55, 69) : Color(26, 33, 43), 4.0F, 0);
+                hovered ? Color(43, 55, 69) : Color(26, 33, 43), 4.0F * scale, 0);
             ImGuiMCP::ImDrawListManager::AddRect(draw, top, end,
                 selected ? Color(255, 202, 102) : hovered && (remembered || canCreate) ?
-                Color(150, 189, 220) : Color(78, 94, 111), 4.0F, 0, 1.5F);
+                Color(150, 189, 220) : Color(78, 94, 111), 4.0F * scale, 0, 1.5F * scale);
             const ImVec2 cameraCenter{top.x + size * .5F, center.y};
-            DrawCameraIcon(draw, cameraCenter, std::max(.85F, size / 36.0F));
+            DrawCameraIcon(draw, cameraCenter, std::max(.85F * scale, size / 36.0F));
             const auto rayTint = runtime.screenPlacement.enabled ? Color(255, 202, 102) :
                 (remembered || canCreate) ? Color(160, 215, 240) : Color(78, 94, 111);
             const float radius = size * .38F;
@@ -925,9 +967,9 @@ namespace ScreenshotLightingAssistant::UI
                 const float angle = (-55.0F + index * 55.0F) * std::numbers::pi_v<float> / 180.0F;
                 const ImVec2 a{cameraCenter.x + std::cos(angle) * radius,
                     cameraCenter.y + std::sin(angle) * radius};
-                const ImVec2 b{cameraCenter.x + std::cos(angle) * (radius + 3.0F),
-                    cameraCenter.y + std::sin(angle) * (radius + 3.0F)};
-                ImGuiMCP::ImDrawListManager::AddLine(draw, a, b, rayTint, 1.5F);
+                const ImVec2 b{cameraCenter.x + std::cos(angle) * (radius + 3.0F * scale),
+                    cameraCenter.y + std::sin(angle) * (radius + 3.0F * scale)};
+                ImGuiMCP::ImDrawListManager::AddLine(draw, a, b, rayTint, 1.5F * scale);
             }
 
             if (clicked) {
@@ -958,18 +1000,18 @@ namespace ScreenshotLightingAssistant::UI
             const ImVec2 powerEnd{powerTop.x + size, powerTop.y + size};
             ImGuiMCP::ImDrawListManager::AddRectFilled(draw, powerTop, powerEnd,
                 !canEnable ? Color(18, 23, 30) : runtime.screenPlacement.enabled ? Color(112, 80, 32) :
-                powerHovered ? Color(43, 55, 69) : Color(26, 33, 43), 4.0F, 0);
+                powerHovered ? Color(43, 55, 69) : Color(26, 33, 43), 4.0F * scale, 0);
             ImGuiMCP::ImDrawListManager::AddRect(draw, powerTop, powerEnd,
                 runtime.screenPlacement.enabled ? Color(255, 202, 102) : powerHovered && canEnable ?
-                Color(150, 189, 220) : Color(78, 94, 111), 4.0F, 0, 1.5F);
+                Color(150, 189, 220) : Color(78, 94, 111), 4.0F * scale, 0, 1.5F * scale);
             const ImVec2 powerCenter{powerTop.x + size * .5F, powerTop.y + size * .5F};
             const float powerRadius = size * .20F;
             const auto powerTint = runtime.screenPlacement.enabled ? Color(255, 208, 113) :
                 canEnable ? Color(137, 151, 167) : Color(66, 75, 86);
-            ImGuiMCP::ImDrawListManager::AddCircle(draw, powerCenter, powerRadius, powerTint, 24, 1.8F);
+            ImGuiMCP::ImDrawListManager::AddCircle(draw, powerCenter, powerRadius, powerTint, 24, 1.8F * scale);
             ImGuiMCP::ImDrawListManager::AddLine(draw,
                 {powerCenter.x, powerCenter.y - powerRadius * 1.35F},
-                {powerCenter.x, powerCenter.y - powerRadius * .15F}, powerTint, 2.0F);
+                {powerCenter.x, powerCenter.y - powerRadius * .15F}, powerTint, 2.0F * scale);
             if (powerClicked && canEnable) {
                 RuntimeLight::SetScreenPlacementEnabled(!runtime.screenPlacement.enabled);
                 g_editScreenPlacement = true;
@@ -1006,24 +1048,37 @@ namespace ScreenshotLightingAssistant::UI
             }
         }
 
-        void DrawPlacementAndLightSelection(bool& anyActive, const RuntimeLight::View& runtime)
+        float LightSelectionColumnWidth(const auto& textWidth, const auto& buttonWidth, float spacing)
         {
-            const float favoriteHeaderWidth = ImGuiMCP::CalcTextSize(Tr("お気に入り")).x + ImGuiMCP::GetStyle()->ItemSpacing.x + ButtonWidth(Tr("管理"));
-            const float selectionWidth = std::max(ButtonWidth(Tr("スタジオ暖色")), favoriteHeaderWidth);
-            constexpr float columnGap = 14.0F;
-            constexpr float minimumDirectionWidth = 310.0F;
+            float width = std::max(textWidth(Tr("2. ライト選択")),
+                textWidth(Tr("お気に入り")) + spacing + buttonWidth(Tr("管理")));
+            for (const int type : kLightDisplayOrder) {
+                width = std::max(width, buttonWidth(Tr(kLightTypes[type].name)));
+            }
+            return width;
+        }
+
+        void DrawPlacementAndLightSelection(bool& anyActive, const RuntimeLight::View& runtime, float scale, bool standalone)
+        {
+            const auto textWidth = [](const char* label) { return ImGuiMCP::CalcTextSize(label).x; };
+            const float spacing = ImGuiMCP::GetStyle()->ItemSpacing.x;
+            const float selectionWidth = standalone ? LightSelectionColumnWidth(textWidth, ButtonWidth, spacing) :
+                std::max(ButtonWidth(Tr("スタジオ暖色")),
+                    textWidth(Tr("お気に入り")) + spacing + ButtonWidth(Tr("管理")));
+            const float columnGap = kLightColumnGap * scale;
+            const float minimumDirectionWidth = kMinimumDirectionWidth * scale;
             const float sideBySideMinimumWidth = minimumDirectionWidth + selectionWidth + columnGap;
 
             const float availableWidth = ImGuiMCP::GetContentRegionAvail().x;
             const bool sideBySide = availableWidth >= sideBySideMinimumWidth;
             const float directionWidth = sideBySide ?
-                                             std::clamp(availableWidth - selectionWidth - columnGap, minimumDirectionWidth, 390.0F) :
-                                             std::clamp(availableWidth, minimumDirectionWidth, 430.0F);
+                                             std::clamp(availableWidth - selectionWidth - columnGap, minimumDirectionWidth, 390.0F * scale) :
+                                             std::clamp(availableWidth, minimumDirectionWidth, 430.0F * scale);
 
             ImGuiMCP::BeginGroup(); // Reserve the taller of diagram and favorites.
             ImGuiMCP::BeginGroup();
-            DrawSlotSelector(directionWidth);
-            DrawDirectionSelector(directionWidth, anyActive, runtime);
+            DrawSlotSelector(directionWidth, Tr("1. 位置"), scale);
+            DrawDirectionSelector(directionWidth, anyActive, runtime, scale);
             // Actions share vertical space with favorite 5 instead of following it.
             if (sideBySide) { DrawLightActions(directionWidth, runtime); }
             ImGuiMCP::EndGroup();
@@ -1873,6 +1928,82 @@ namespace ScreenshotLightingAssistant::UI
             }
         }
 
+        void DrawBackgroundLightWindow(const RuntimeLight::View& runtime)
+        {
+            if (!g_backgroundLightWindowOpen) { return; }
+            const auto* viewport = ImGuiMCP::GetMainViewport();
+            if (viewport) {
+                ImGuiMCP::SetNextWindowSizeConstraints({0, 0}, {viewport->WorkSize.x, viewport->WorkSize.y * .94F});
+            }
+            if (g_focusBackgroundLightWindow) {
+                ImGuiMCP::SetNextWindowFocus();
+                g_focusBackgroundLightWindow = false;
+            }
+            if (ImGuiMCP::Begin(Tr("背景ライト###sla_background_light"), &g_backgroundLightWindowOpen,
+                    ImGuiMCP::ImGuiWindowFlags_NoCollapse | ImGuiMCP::ImGuiWindowFlags_AlwaysAutoResize)) {
+                auto settings = runtime.backgroundLight;
+                const bool canLight = runtime.session.ready && !runtime.session.blocked && runtime.session.running;
+                ImGuiMCP::BeginDisabled(!canLight);
+                bool changed = ImGuiMCP::Checkbox(Tr("背景ライトを点灯"), &settings.enabled);
+                ImGuiMCP::EndDisabled();
+                if (ImGuiMCP::IsItemHovered()) {
+                    Tooltip("%s", Tr("正面として設定したカメラを基準に、人物の背後から奥を照らすスポットライトです。"));
+                }
+                const float sliderWidth = ImGuiMCP::GetFontSize() * 9.0F;
+                ImGuiMCP::PushTextWrapPos(ImGuiMCP::GetCursorPosX() + sliderWidth + ImGuiMCP::GetFontSize() * 7.0F);
+                if (!canLight) {
+                    ImGuiMCP::TextUnformatted(Tr("先に撮影ライトを開始してください。"));
+                } else if (runtime.backgroundLightFailed) {
+                    ImGuiMCP::TextUnformatted(Tr("背景ライトを作成できませんでした。再度ONにしてください。"));
+                }
+                ImGuiMCP::PopTextWrapPos();
+
+                const auto slider = [&](const char* label, float& value, float min, float max, const char* format) {
+                    ImGuiMCP::SetNextItemWidth(sliderWidth);
+                    changed = ImGuiMCP::SliderFloat(Tr(label), &value, min, max, format) || changed;
+                };
+                slider("強さ", settings.strength, 0.0F, kBackgroundStrengthMax, "%.2f");
+                slider("広がり", settings.range, kBackgroundRangeMin, kBackgroundRangeMax, "%.2f m");
+                if (ImGuiMCP::IsItemHovered()) {
+                    Tooltip("%s", Tr("スポットライトの光が届く距離を調整します。"));
+                }
+                constexpr std::array<const char*, 3> names{"白", "暖色", "青"};
+                constexpr std::array<const char*, 3> ids{"##background_white", "##background_warm", "##background_blue"};
+                for (std::size_t index = 0; index < names.size(); ++index) {
+                    if (index) { ImGuiMCP::SameLine(); }
+                    const auto tint = FaceTintPreset(index);
+                    if (FaceTintPresetSwatch(ids[index], Tr(names[index]), tint, settings.tint == tint)) {
+                        settings.tint = tint;
+                        changed = true;
+                    }
+                }
+                ImGuiMCP::SameLine();
+                float color[]{settings.tint.red, settings.tint.green, settings.tint.blue};
+                if (ImGuiMCP::ColorEdit3("##background_custom", color, ImGuiMCP::ImGuiColorEditFlags_NoInputs |
+                        ImGuiMCP::ImGuiColorEditFlags_NoOptions | ImGuiMCP::ImGuiColorEditFlags_NoAlpha)) {
+                    settings.tint = {color[0], color[1], color[2]};
+                    changed = true;
+                }
+                ImGuiMCP::SameLine();
+                ImGuiMCP::TextUnformatted(Tr("自由色"));
+                ImGuiMCP::Separator();
+                slider("左右（+右）", settings.horizontal, -kBackgroundHorizontalLimit, kBackgroundHorizontalLimit, "%+.2f m");
+                slider("高さ（足元基準）", settings.height, 0.0F, kBackgroundHeightMax, "%.2f m");
+                slider("前後（+奥）", settings.depth, 0.0F, kBackgroundDepthMax, "%.2f m");
+                if (ImGuiMCP::IsItemHovered()) {
+                    Tooltip("%s", Tr("正面として設定したカメラから見て、対象の背後へ移動します。"));
+                }
+                if (SelectableButton(Tr("初期値に戻す"))) {
+                    const bool enabled = settings.enabled;
+                    settings = {};
+                    settings.enabled = enabled;
+                    changed = true;
+                }
+                if (changed) { RuntimeLight::SetBackgroundLightSettings(runtime.session.epoch, settings); }
+            }
+            ImGuiMCP::End();
+        }
+
         void DrawPositionWindow(bool& a_anyActive)
         {
             if (!g_positionWindowOpen) { return; }
@@ -2072,9 +2203,10 @@ namespace ScreenshotLightingAssistant::UI
             if (changed) { RuntimeLight::SetScreenPlacementSettings(light); }
         }
 
-        void DrawPrototypeControls(bool& anySliderActive, const RuntimeLight::View& runtime)
+        void DrawPrototypeControls(bool& anySliderActive, const RuntimeLight::View& runtime, float scale,
+            bool standalone)
         {
-            DrawPlacementAndLightSelection(anySliderActive, runtime);
+            DrawPlacementAndLightSelection(anySliderActive, runtime, scale, standalone);
 
             ImGuiMCP::Separator();
             if (g_editScreenPlacement && runtime.screenPlacement.settingsRemembered) {
@@ -2161,10 +2293,37 @@ namespace ScreenshotLightingAssistant::UI
             if (!g_libraryNotice.empty()) { ImGuiMCP::TextWrapped("%s", g_libraryNotice.c_str()); }
             if (!g_libraryLoadError.empty()) { ImGuiMCP::TextWrapped("%s", StoredError(g_libraryLoadError).c_str()); }
             if (g_library && !g_library->ViewError().empty()) { ImGuiMCP::TextWrapped("%s", StoredError(g_library->ViewError()).c_str()); }
-            ImGuiMCP::TextDisabled(Tr("登録の保存先 (?) / 0.4.0"));
+            const char* storageLabel = Tr("登録の保存先 (?) / 0.5.0");
+            const float footerWidth = ImGuiMCP::GetContentRegionAvail().x;
+            if (standalone) { ImGuiMCP::AlignTextToFramePadding(); }
+            ImGuiMCP::TextDisabled("%s", storageLabel);
             if (ImGuiMCP::IsItemHovered() && g_library) {
                 const auto utf8 = g_library->Directory().u8string();
                 Tooltip(Tr("%s\nstorage-v2.slaがある場合は、そのファイルを提供する保存用MODへ新規ファイルも保存します。\nマーカーがない場合はMO2の通常出力先を使います。\n登録は再起動後も残り、ゲームのセーブとは独立です。\n登録から外したファイルは、この中のArchivedへ退避します。\n履歴・栞の登録は起動中のみの一時退避です。"), reinterpret_cast<const char*>(utf8.c_str()));
+            }
+            if (standalone) {
+                const auto preview = Fmt("{} {}%", Tr("表示サイズ"), g_toolWindowPercent);
+                const auto* style = ImGuiMCP::GetStyle();
+                const float comboWidth = ButtonWidth(preview.c_str()) + ImGuiMCP::GetFrameHeight() + style->ItemInnerSpacing.x;
+                if (FitsInline(footerWidth, ImGuiMCP::CalcTextSize(storageLabel).x, comboWidth, style->ItemSpacing.x)) {
+                    ImGuiMCP::SameLine();
+                }
+                ImGuiMCP::SetNextItemWidth(comboWidth);
+                if (ImGuiMCP::BeginCombo("##tool_window_scale", preview.c_str())) {
+                    for (const int percent : kToolWindowScaleChoices) {
+                        const auto label = Fmt("{}%", percent);
+                        const bool selected = percent == g_toolWindowPercent;
+                        if (ImGuiMCP::Selectable(label.c_str(), selected) && !selected) {
+                            g_toolWindowPercent = percent;
+                            const bool saved = SaveToolWindowScale(g_toolWindowScalePath, percent);
+                            g_toolWindowScaleError = saved ? nullptr : "表示サイズを保存できません。この起動中だけ変更します。";
+                            if (!saved) { logger::warn("Tool-window UI size {}% was not saved", percent); }
+                        }
+                        if (selected) { ImGuiMCP::SetItemDefaultFocus(); }
+                    }
+                    ImGuiMCP::EndCombo();
+                }
+                if (g_toolWindowScaleError) { ImGuiMCP::TextWrapped("%s", Tr(g_toolWindowScaleError)); }
             }
         }
 
@@ -2531,7 +2690,7 @@ namespace ScreenshotLightingAssistant::UI
                     "白～淡い金色の光の粒が粒ごとに異なる周期でまたたきながら、対象の周囲へ現れます。動きはプリセットまたは詳細調整で設定できます。撮影ライトの開始中だけ表示し、停止・ロード・場所移動で撤去します。ゲームのセーブデータには保存しません。";
                 ImGuiMCP::TextWrapped(Tr(effectDescription));
                 ImGuiMCP::TextWrapped(Tr("粒の大きさ・広がる範囲・不透明度・明るさは別々に調整できます。"));
-                ImGuiMCP::TextWrapped(Tr("0.4.0 撮影エフェクト：初期状態はOFFです。"));
+                ImGuiMCP::TextWrapped(Tr("0.5.0 撮影エフェクト：初期状態はOFFです。"));
             }
             ImGuiMCP::End();
             ImGuiMCP::PopStyleColor();
@@ -3217,24 +3376,126 @@ namespace ScreenshotLightingAssistant::UI
             UpdateScreenPlacementInteraction(DrawScreenPlacementControls(runtime));
         }
 
+        class ToolWindowStyle
+        {
+        public:
+            ToolWindowStyle(const ImGuiMCP::ImGuiStyle& original, float scale, bool apply)
+                : original_(original)
+            {
+                if (!apply) { return; }
+                const auto vector = [&](auto id, ImVec2 size) {
+                    ImGuiMCP::PushStyleVar(id, ImVec2{size.x * scale, size.y * scale});
+                    ++count_;
+                };
+                const auto number = [&](auto id, float size) {
+                    ImGuiMCP::PushStyleVar(id, size * scale);
+                    ++count_;
+                };
+                vector(ImGuiMCP::ImGuiStyleVar_WindowPadding, original.WindowPadding);
+                vector(ImGuiMCP::ImGuiStyleVar_WindowMinSize, original.WindowMinSize);
+                vector(ImGuiMCP::ImGuiStyleVar_FramePadding, original.FramePadding);
+                vector(ImGuiMCP::ImGuiStyleVar_ItemSpacing, original.ItemSpacing);
+                vector(ImGuiMCP::ImGuiStyleVar_ItemInnerSpacing, original.ItemInnerSpacing);
+                number(ImGuiMCP::ImGuiStyleVar_IndentSpacing, original.IndentSpacing);
+                number(ImGuiMCP::ImGuiStyleVar_ScrollbarSize, original.ScrollbarSize);
+                number(ImGuiMCP::ImGuiStyleVar_GrabMinSize, original.GrabMinSize);
+                number(ImGuiMCP::ImGuiStyleVar_WindowRounding, original.WindowRounding);
+                number(ImGuiMCP::ImGuiStyleVar_FrameRounding, original.FrameRounding);
+            }
+
+            ~ToolWindowStyle() { if (count_) { ImGuiMCP::PopStyleVar(count_); } }
+            ToolWindowStyle(const ToolWindowStyle&) = delete;
+            ToolWindowStyle& operator=(const ToolWindowStyle&) = delete;
+            const ImGuiMCP::ImGuiStyle& Original() const { return original_; }
+
+        private:
+            ImGuiMCP::ImGuiStyle original_;
+            int count_{};
+        };
+
+        float InitialToolWindowWidth()
+        {
+            const auto* style = ImGuiMCP::GetStyle();
+            const float font = ImGuiMCP::GetFontSize();
+            const float spacing = style->ItemSpacing.x;
+            const float padding = style->FramePadding.x;
+            const float frame = ImGuiMCP::GetFrameHeight();
+            const auto textWidth = [](const char* label) { return ImGuiMCP::CalcTextSize(label).x; };
+            const auto buttonsWidth = [&](std::initializer_list<const char*> labels) {
+                float total = spacing * (labels.size() - 1);
+                for (const char* label : labels) { total += ButtonWidth(label); }
+                return total;
+            };
+
+            const float slotWidth = std::max(frame, ButtonWidth("3"));
+            const float powerWidth = std::max(22.0F, frame * .65F);
+            const float diagram = std::max(kMinimumDirectionWidth,
+                LightSlotRowWidth(textWidth(Tr("1. 位置")), slotWidth + powerWidth + 3.0F,
+                    spacing, LightSlotGroupGap(font, spacing)));
+            const float placement = diagram + kLightColumnGap + LightSelectionColumnWidth(textWidth, ButtonWidth, spacing);
+            const float toolbar = std::max(ButtonWidth(Tr("撮影ライトを開始")), ButtonWidth(Tr("撮影ライトを停止"))) +
+                ButtonWidth("P") + PersistentFaceLauncherWidth() + PhotoEffectLauncherWidth() + ScreenOverlayLauncherWidth() +
+                std::max(ButtonWidth("EN"), ButtonWidth("JP")) + ButtonWidth("K") + spacing * 7.0F;
+            const float alignment = ButtonWidth(Tr("現在のカメラを正面にする")) + spacing + font * .6F + BookmarkWidth();
+            const char* settingsTitle = Tr("3. 基本設定 / 編集中：フリーライト（仮）");
+            std::array<char, 128> numberedTitle{};
+            std::snprintf(numberedTitle.data(), numberedTitle.size(), Tr("3. 基本設定 / 編集中 : Light %d"), 3);
+            const float settings = std::max(textWidth(settingsTitle), textWidth(numberedTitle.data())) +
+                spacing + font * .5F + ButtonWidth(Tr("初期値"));
+            const float shadow = std::max(buttonsWidth({Tr("影なし"), Tr("全方向の影"), Tr("スポットの影")}),
+                textWidth(Tr("影の補正")) + spacing + buttonsWidth({"0.5", Tr("1 (標準)"), "2", "4", "8"}));
+            const auto scaleLabel = Fmt("{} 100%", Tr("表示サイズ"));
+            const float footer = textWidth(Tr("登録の保存先 (?) / 0.5.0")) + spacing + ButtonWidth(scaleLabel.c_str()) +
+                frame + style->ItemInnerSpacing.x;
+            const float title = textWidth("Screenshot Lighting Assistant") + frame + padding * 2.0F;
+            // Reserve room for the vertical scrollbar when an extra status line appears.
+            return std::ceil(std::max({placement, toolbar, alignment, settings, shadow, footer, title}) +
+                style->WindowPadding.x * 2.0F + style->ScrollbarSize + 3.0F);
+        }
+
         void __stdcall RenderToolWindow()
         {
             const auto* viewport = ImGuiMCP::GetMainViewport();
+            const float scale = ToolWindowScale(g_toolWindowPercent);
+            const bool changed = scale != g_appliedToolWindowScale;
             if (viewport) {
-                const float margin = ImGuiMCP::GetFontSize() * 2.0F;
-                const float maximumWidth = std::max(1.0F, viewport->WorkSize.x - margin);
-                const float maximumHeight = std::max(1.0F, viewport->WorkSize.y - margin);
+                const float font = ImGuiMCP::GetFontSize();
+                const float margin = std::min(font, std::min(viewport->WorkSize.x, viewport->WorkSize.y) * .05F);
+                const float maximumWidth = std::max(1.0F, viewport->WorkSize.x - font * 2.0F);
+                const float maximumHeight = std::max(1.0F, viewport->WorkSize.y - font * 2.0F);
+                const auto reference = g_toolWindowReferenceSize.value_or(ImVec2{
+                    std::min(InitialToolWindowWidth(), maximumWidth), std::min(font * 48.0F, maximumHeight)});
                 ImGuiMCP::SetNextWindowSize({
-                    std::min(ImGuiMCP::GetFontSize() * 31.0F, maximumWidth),
-                    std::min(ImGuiMCP::GetFontSize() * 48.0F, maximumHeight)
-                }, ImGuiMCP::ImGuiCond_FirstUseEver);
+                    std::min(reference.x * scale, maximumWidth),
+                    std::min(reference.y * scale, maximumHeight)
+                }, changed ? ImGuiMCP::ImGuiCond_Always : ImGuiMCP::ImGuiCond_FirstUseEver);
+                ImGuiMCP::SetNextWindowPos(
+                    {viewport->WorkPos.x + viewport->WorkSize.x - margin, viewport->WorkPos.y + margin},
+                    ImGuiMCP::ImGuiCond_FirstUseEver, {1.0F, 0.0F});
             }
 
+            const ToolWindowStyle style(*ImGuiMCP::GetStyle(), scale, scale != 1.0F);
             bool open = true;
             const bool visible = ImGuiMCP::Begin(
-                "Screenshot Lighting Assistant###sla_tool_window",
+                "Screenshot Lighting Assistant###sla_tool_window_top_right",
                 &open, ImGuiMCP::ImGuiWindowFlags_NoCollapse);
-            if (visible) { Render(); }
+            const auto size = ImGuiMCP::GetWindowSize();
+            if (changed && viewport) {
+                const auto position = ImGuiMCP::GetWindowPos();
+                const auto work = viewport->WorkPos;
+                ImGuiMCP::SetWindowPos({
+                    std::clamp(position.x, work.x, work.x + std::max(0.0F, viewport->WorkSize.x - size.x)),
+                    std::clamp(position.y, work.y, work.y + std::max(0.0F, viewport->WorkSize.y - size.y))
+                });
+            }
+            if (!g_toolWindowReferenceSize || (!changed && g_toolWindowLastSize &&
+                    (size.x != g_toolWindowLastSize->x || size.y != g_toolWindowLastSize->y))) {
+                g_toolWindowReferenceSize = ImVec2{size.x / scale, size.y / scale};
+            }
+            g_toolWindowLastSize = size;
+            g_appliedToolWindowScale = scale;
+            ImGuiMCP::SetWindowFontScale(scale);
+            if (visible) { RenderLighting(scale, &style); }
             ImGuiMCP::End();
 
             if (!open && g_toolWindow) { g_toolWindow->IsOpen = false; }
@@ -3243,7 +3504,8 @@ namespace ScreenshotLightingAssistant::UI
         void __stdcall ProcessToolWindowToggle()
         {
             if (!g_toolWindow) { return; }
-            RuntimeLight::PollPhotoModeToolWindowHotkey();
+            const auto* io = ImGuiMCP::GetIO();
+            RuntimeLight::PollToolWindowHotkey(io && io->WantTextInput);
             const bool currentlyOpen = g_toolWindow->IsOpen.load();
             if (g_toolWindowWasOpen && !currentlyOpen) {
                 g_toolHotkeyWindowOpen = false;
@@ -3253,6 +3515,7 @@ namespace ScreenshotLightingAssistant::UI
             if (!RuntimeLight::ConsumeToolWindowToggleRequest()) { return; }
 
             const bool opening = !g_toolWindow->IsOpen.load();
+            logger::info("Tool-window shortcut: {}", opening ? "opening" : "closing");
             if (!opening) {
                 g_toolWindow->IsOpen = false;
                 g_toolWindowWasOpen = false;
@@ -3273,6 +3536,7 @@ namespace ScreenshotLightingAssistant::UI
             g_openLightLibraryRequested = false;
             g_openRegistrationRequested = false;
             g_positionWindowOpen = false;
+            g_backgroundLightWindowOpen = false;
             g_persistentFaceWindowOpen = false;
             g_photoEffectWindowOpen = false;
             g_screenOverlayWindowOpen = false;
@@ -3284,6 +3548,11 @@ namespace ScreenshotLightingAssistant::UI
         }
 
         void __stdcall Render()
+        {
+            RenderLighting(1.0F, nullptr);
+        }
+
+        void RenderLighting(float scale, const ToolWindowStyle* standalone)
         {
             // The token comes from before this UI frame. A load/stop invalidates it,
             // so a delayed frame cannot resurrect a light from the previous session.
@@ -3382,8 +3651,13 @@ namespace ScreenshotLightingAssistant::UI
             ImGuiMCP::PopID();
             ImGuiMCP::Separator();
             bool anyActive = false;
-            DrawPrototypeControls(anyActive, runtime);
+            DrawPrototypeControls(anyActive, runtime, scale, standalone != nullptr);
+            // Independent dialogs keep the framework's base style.
+            const ToolWindowStyle dialogStyle(standalone ? standalone->Original() : *ImGuiMCP::GetStyle(),
+                1.0F, scale != 1.0F);
+            if (scale != 1.0F) { ImGuiMCP::SetWindowFontScale(1.0F); }
             DrawPositionWindow(anyActive);
+            DrawBackgroundLightWindow(runtime);
             DrawPersistentFaceWindow(runtime);
             DrawToolHotkeyWindow(runtime);
             DrawPhotoEffectWindow(runtime);
@@ -3404,6 +3678,7 @@ namespace ScreenshotLightingAssistant::UI
             if (!g_screenPlacementWindow) {
                 UpdateScreenPlacementInteraction(DrawScreenPlacementControls(RuntimeLight::GetView()));
             }
+            if (scale != 1.0F) { ImGuiMCP::SetWindowFontScale(scale); }
         }
     }
 
@@ -3427,6 +3702,18 @@ namespace ScreenshotLightingAssistant::UI
         const auto storage = PrepareStorageLocation(preferredRoot, legacyRoot);
         if (!storage.root.empty()) {
             g_languagePath = storage.root / "ui-language.sla";
+            g_toolWindowScalePath = storage.root / "tool-window-scale.sla";
+            std::error_code scaleFileError;
+            const bool scaleFileExists = std::filesystem::exists(g_toolWindowScalePath, scaleFileError);
+            if (!LoadToolWindowScale(g_toolWindowScalePath, g_toolWindowPercent)) {
+                g_toolWindowScaleError = "表示サイズを読み込めません。元のファイルは保持しています。";
+                logger::warn("Tool-window UI size preference could not be read; using {}%", g_toolWindowPercent);
+            } else {
+                logger::info("Tool-window UI size: {}% ({})", g_toolWindowPercent,
+                    scaleFileExists || scaleFileError ? "preference" : "no preference file");
+            }
+            // ImGui already remembers the last displayed window size.
+            g_appliedToolWindowScale = ToolWindowScale(g_toolWindowPercent);
             RuntimeLight::ConfigurePersistentStorage(storage.root / "persistent-face.sla");
             RuntimeLight::ConfigureToolWindowHotkeyStorage(storage.root / "tool-window-hotkey.sla");
             LoadPreference(g_languagePath, g_languageError);

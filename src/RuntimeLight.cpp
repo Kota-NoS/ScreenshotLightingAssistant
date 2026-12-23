@@ -40,13 +40,6 @@ namespace ScreenshotLightingAssistant::RuntimeLight
             return process == GetCurrentProcessId();
         }
 
-        bool AsyncToolWindowKeyDown(std::uint32_t scanCode)
-        {
-            const auto virtualKey = ToolWindowVirtualKeyFromScanCode(scanCode);
-            return virtualKey != 0 &&
-                (GetAsyncKeyState(static_cast<int>(virtualKey)) & 0x8000) != 0;
-        }
-
         std::uint8_t AsyncToolWindowModifierMask()
         {
             std::uint8_t result{};
@@ -276,6 +269,7 @@ namespace ScreenshotLightingAssistant::RuntimeLight
             std::atomic_bool persistentFaceUsesPhotoLight = false;
             std::atomic_bool screenPlacementActive = false;
             std::atomic_bool screenPlacementWaiting = false;
+            std::atomic_bool backgroundLightActive = false;
             std::atomic_bool ownsEffect = false;
             std::atomic_size_t activePhotoEffectCount = 0;
             std::atomic<std::uint64_t> persistentSaveRevision = 0;
@@ -294,9 +288,11 @@ namespace ScreenshotLightingAssistant::RuntimeLight
             std::string toolWindowHotkeyError;
             std::string toolWindowHotkeyName = "未設定";
             bool toolWindowHotkeyCapture = false;
-            bool photoModeToolWindowKeyDown = false;
+            bool toolWindowKeyDown = false;
             bool photoModeToolWindowFallbackActive = false;
             PhotoEffectSettings photoEffect;
+            BackgroundLightSettings backgroundLight;
+            bool backgroundLightFailed{};
             struct ScreenPlacementRequest
             {
                 bool enabled{};
@@ -397,6 +393,9 @@ namespace ScreenshotLightingAssistant::RuntimeLight
                 result.toolWindowHotkeyName = toolWindowHotkeyName;
                 result.toolWindowHotkeyError = toolWindowHotkeyError;
                 result.photoEffect = photoEffect;
+                result.backgroundLight = backgroundLight;
+                result.backgroundLightActive = backgroundLightActive.load();
+                result.backgroundLightFailed = backgroundLightFailed;
                 result.activePhotoEffects = activePhotoEffectCount.load();
                 result.screenPlacement.enabled = screenPlacement.enabled;
                 result.screenPlacement.positioning = screenPlacement.positioning;
@@ -428,6 +427,27 @@ namespace ScreenshotLightingAssistant::RuntimeLight
                 std::scoped_lock lock(mutex);
                 return photoEffect;
             }
+            BackgroundLightSettings BackgroundRequest()
+            {
+                std::scoped_lock lock(mutex);
+                return backgroundLight;
+            }
+            // Called with mutex held.
+            void DisarmBackgroundLight()
+            {
+                backgroundLight.enabled = false;
+                backgroundLightFailed = false;
+            }
+            void FailBackgroundLight(std::uint64_t epoch, const BackgroundLightSettings& requested)
+            {
+                ClearSlot(kBackgroundRuntimeSlot);
+                std::scoped_lock lock(mutex);
+                if (session.Get().epoch == epoch && backgroundLight == requested) {
+                    backgroundLight.enabled = false;
+                    backgroundLightFailed = true;
+                }
+                logger::warn("Background light unavailable; existing lights were retained");
+            }
             ScreenPlacementRequest ScreenPlacementRequestCopy()
             {
                 std::scoped_lock lock(mutex);
@@ -452,7 +472,10 @@ namespace ScreenshotLightingAssistant::RuntimeLight
             {
                 {
                     std::scoped_lock lock(mutex);
-                    if (session.Stop(epoch)) { status = message; statusImportant = true; targetView.targetBusy = false; }
+                    if (session.Stop(epoch)) {
+                        DisarmBackgroundLight();
+                        status = message; statusImportant = true; targetView.targetBusy = false;
+                    }
                 }
                 Clear();
                 basis.reset();
@@ -463,6 +486,7 @@ namespace ScreenshotLightingAssistant::RuntimeLight
             void ClearSlot(std::size_t slot)
             {
                 auto& owned = lights[slot];
+                if (slot == kBackgroundRuntimeSlot) { backgroundLightActive.store(false); }
                 if (owned.point) {
                     // Extinguish first: renderer removal may be queued.
                     owned.point->GetLightRuntimeData().fade = 0.0F;
@@ -884,6 +908,7 @@ namespace ScreenshotLightingAssistant::RuntimeLight
                         return;
                     }
                     targetHandle = npc ? handle : RE::ActorHandle{};
+                    DisarmBackgroundLight();
                     targetView.npcTarget = npc;
                     targetView.targetName = npc ? name : "";
                     targetView.targetFormID = npc ? id : 0;
@@ -905,6 +930,7 @@ namespace ScreenshotLightingAssistant::RuntimeLight
                 const auto request = Request();
                 const auto persistent = PersistentRequest();
                 const auto effectSettings = EffectRequest();
+                const auto background = BackgroundRequest();
                 auto screenRequest = ScreenPlacementRequestCopy();
                 const bool persistentRequested = persistent.featureEnabled && persistent.enabled;
                 if (request.epoch != appliedEpoch) {
@@ -1086,8 +1112,11 @@ namespace ScreenshotLightingAssistant::RuntimeLight
                         logger::info("Screen-placement light switched off because all three regular lights are active; settings retained");
                     }
                 }
+                const auto backgroundPosition = BackgroundLightRequested(request, background) && basis ?
+                    BackgroundLightPosition(Vec(actor->GetPosition()), *basis, background) : std::nullopt;
                 const auto settingsFor = [&](std::size_t slot) -> std::optional<LightSettings> {
                     if (slot == kScreenPlacementRuntimeSlot) { return screenRequest.light; }
+                    if (slot == kBackgroundRuntimeSlot) { return BackgroundSpotlightSettings(background); }
                     if (slot != kPersistentFaceRuntimeSlot) { return RuntimeSettings(request.lights, slot); }
                     LightSettings light;
                     light.placed = true;
@@ -1100,6 +1129,7 @@ namespace ScreenshotLightingAssistant::RuntimeLight
                     return light;
                 };
                 const auto wantsSlot = [&](std::size_t slot) {
+                    if (slot == kBackgroundRuntimeSlot) { return backgroundPosition.has_value(); }
                     if (slot == kScreenPlacementRuntimeSlot) {
                         return request.running && screenRequest.enabled && manualActive < kManualLightCount &&
                             screenPlacementWorldPosition.has_value();
@@ -1140,6 +1170,7 @@ namespace ScreenshotLightingAssistant::RuntimeLight
                     const auto position = slot == kPersistentFaceRuntimeSlot ? persistentFacePosition :
                         slot == kFaceRuntimeSlot ? facePosition :
                         slot == kScreenPlacementRuntimeSlot ? screenPlacementWorldPosition :
+                        slot == kBackgroundRuntimeSlot ? backgroundPosition :
                         LightPosition(anchor, *basis, light);
                     if (!position) {
                         if (request.running) { Halt(request.epoch, "配置座標が無効なため停止しました。"); }
@@ -1147,24 +1178,32 @@ namespace ScreenshotLightingAssistant::RuntimeLight
                     }
                     if (!Current(request.epoch)) { Clear(); return; }
                     const auto desiredSettings = LightRegistrationSettings::From(light);
-                    const auto aim = desiredSettings.spot ?
-                        slot == kScreenPlacementRuntimeSlot ?
-                            AimScreenPlacementSpotlight(*position, anchor, light) :
-                            AimPlacedSpotlight(*position, anchor, *basis, light) :
-                        std::optional<SpotlightBasis>{};
+                    std::optional<SpotlightBasis> aim;
+                    if (desiredSettings.spot) {
+                        if (slot == kBackgroundRuntimeSlot) {
+                            aim = AimBackgroundSpotlight(*basis);
+                        } else if (slot == kScreenPlacementRuntimeSlot) {
+                            aim = AimScreenPlacementSpotlight(*position, anchor, light);
+                        } else {
+                            aim = AimPlacedSpotlight(*position, anchor, *basis, light);
+                        }
+                    }
                     if (desiredSettings.spot && !aim) {
+                        if (slot == kBackgroundRuntimeSlot) { FailBackgroundLight(request.epoch, background); continue; }
                         Halt(request.epoch, "スポットの向きを計算できないため停止しました。");
                         return;
                     }
                     if (!owned.point) {
                         owned.point.reset(RE::NiPointLight::Create());
                         if (!owned.point) {
+                            if (slot == kBackgroundRuntimeSlot) { FailBackgroundLight(request.epoch, background); continue; }
                             if (request.running) { Halt(request.epoch, "光源を作成できませんでした。"); }
                             return;
                         }
                         owned.point->name = RE::BSFixedString(slot == kFaceRuntimeSlot ? "ScreenshotLightingAssistant:Face" :
                             slot == kPersistentFaceRuntimeSlot ? "ScreenshotLightingAssistant:PersistentFace" :
                             slot == kScreenPlacementRuntimeSlot ? "ScreenshotLightingAssistant:ScreenPlacement" :
+                            slot == kBackgroundRuntimeSlot ? "ScreenshotLightingAssistant:Background" :
                             std::format("ScreenshotLightingAssistant:Light{}", slot + 1));
                         // Deliberately NOT attached to actor/cell 3D and NOT a TESObjectREFR.
                         // The manager owns this transient light; only the renderer registers it.
@@ -1199,7 +1238,7 @@ namespace ScreenshotLightingAssistant::RuntimeLight
                         params.dynamic = true;
                         params.shadowLight = desiredSettings.shadow;
                         params.affectLand = true;
-                        params.affectWater = true;
+                        params.affectWater = slot != kBackgroundRuntimeSlot;
                         params.neverFades = true;
                         params.fov = desiredSettings.fov;
                         params.falloff = desiredSettings.falloff;
@@ -1207,6 +1246,7 @@ namespace ScreenshotLightingAssistant::RuntimeLight
                         params.depthBias = desiredSettings.depthBias;
                         owned.registration.reset(scene->AddLight(owned.point.get(), params));
                         if (!owned.registration) {
+                            if (slot == kBackgroundRuntimeSlot) { FailBackgroundLight(request.epoch, background); continue; }
                             if (request.running) { Halt(request.epoch, "描画側への光源登録に失敗しました。"); }
                             return;
                         }
@@ -1218,21 +1258,29 @@ namespace ScreenshotLightingAssistant::RuntimeLight
                         }
                         if (!correctKind) {
                             logger::error("Renderer returned unexpected light kind (shadow={}, spot={})", desiredSettings.shadow, desiredSettings.spot);
+                            if (slot == kBackgroundRuntimeSlot) { FailBackgroundLight(request.epoch, background); continue; }
                             if (request.running) { Halt(request.epoch, "要求と異なる種類の光源が返されたため停止しました。ログを確認してください。"); }
                             return;
                         }
                         owned.registeredSettings = desiredSettings;
-                        logger::info("Light {} verified kind: {}; fov={:.3f}, falloff={:.2f}; aim target=({:.1f},{:.1f},{:.1f})",
+                        logger::info("Light {} verified kind: {}; fov={:.3f}, falloff={:.2f}",
                             slot + 1, !desiredSettings.shadow ? "shadowless" : desiredSettings.spot ? "shadow spotlight" : "shadow omni",
-                            params.fov, params.falloff, anchor.x, anchor.y, anchor.z);
+                            params.fov, params.falloff);
+                        if (aim) {
+                            logger::info("Light {} spotlight direction=({:.3f},{:.3f},{:.3f})",
+                                slot + 1, aim->forward.x, aim->forward.y, aim->forward.z);
+                        }
                         logger::info("Registered transient Light {} (shadow={}, depthBias={:.2f}, nearDistance={:.1f}), position=({:.1f},{:.1f},{:.1f}), radius={:.1f}, intensity={:.2f}, distance={:.2f}m, height={:.2f}m",
                             slot + 1, desiredSettings.shadow, desiredSettings.depthBias, params.nearDistance,
                             position->x, position->y, position->z, radius, light.intensity,
                             light.distance, light.heightOffset);
                     }
                     if (!Current(request.epoch)) { Clear(); return; }
-                    if (slot < kManualLightCount || slot == kScreenPlacementRuntimeSlot) { ++active; }
-                    if (desiredSettings.shadow) { ++shadowed; }
+                    if (slot == kBackgroundRuntimeSlot) { backgroundLightActive.store(true); }
+                    if (slot < kManualLightCount || slot == kScreenPlacementRuntimeSlot) {
+                        ++active;
+                        if (desiredSettings.shadow) { ++shadowed; }
+                    }
                 }
                 if (!Current(request.epoch)) { Clear(); return; }
                 const bool faceActive = static_cast<bool>(lights[kFaceRuntimeSlot].registration);
@@ -1275,7 +1323,10 @@ namespace ScreenshotLightingAssistant::RuntimeLight
                         else { loadingMenu = event->opening; }
                         if (event->opening) { toolWindowModifiers.Reset(); }
                         session.Block(mainMenu || loadingMenu);
-                        if (event->opening) { ResetTargetView(); }
+                        if (event->opening) {
+                            DisarmBackgroundLight();
+                            ResetTargetView();
+                        }
                         status = "画面遷移で停止しました。自動再点灯はしません。";
                         statusImportant = true;
                     }
@@ -1457,7 +1508,9 @@ namespace ScreenshotLightingAssistant::RuntimeLight
             runtime.toolWindowHotkeyError = std::move(error);
             runtime.toolWindowHotkeyName = runtime.ResolveToolWindowHotkeyName(runtime.toolWindowHotkey);
         }
-        logger::info("Tool-window hotkey settings: {}", loaded ? "loaded/defaulted" : "invalid file preserved");
+        logger::info("Tool-window hotkey settings: {}; scan={:#04x}, virtual key={:#04x}, modifiers={}",
+            loaded ? "loaded/defaulted" : "invalid file preserved", settings.key,
+            ToolWindowVirtualKeyFromScanCode(settings.key), settings.modifiers);
     }
 
     void SetGameReady(bool ready)
@@ -1466,6 +1519,7 @@ namespace ScreenshotLightingAssistant::RuntimeLight
         {
             std::scoped_lock lock(runtime.mutex);
             runtime.session.SetReady(ready);
+            runtime.DisarmBackgroundLight();
             runtime.screenPlacement.positioning = false;
             runtime.screenPlacement.confirmRequested = false;
             ++runtime.screenPlacement.revision;
@@ -1507,6 +1561,7 @@ namespace ScreenshotLightingAssistant::RuntimeLight
         {
             std::scoped_lock lock(runtime.mutex);
             if (!runtime.session.Stop(epoch)) { return; }
+            runtime.DisarmBackgroundLight();
             runtime.screenPlacement.positioning = false;
             runtime.screenPlacement.confirmRequested = false;
             ++runtime.screenPlacement.revision;
@@ -1548,6 +1603,21 @@ namespace ScreenshotLightingAssistant::RuntimeLight
             std::scoped_lock lock(runtime.mutex);
             if (runtime.photoEffect == settings) { return; }
             runtime.photoEffect = settings;
+        }
+        runtime.dirty.store(true);
+    }
+
+    void SetBackgroundLightSettings(std::uint64_t epoch, const BackgroundLightSettings& settings)
+    {
+        if (!ValidBackgroundLightSettings(settings)) { return; }
+        auto& runtime = Runtime::Get();
+        {
+            std::scoped_lock lock(runtime.mutex);
+            const auto& state = runtime.session.Get();
+            if (state.epoch != epoch || state.blocked || (settings.enabled && !state.running)) { return; }
+            if (runtime.backgroundLight == settings) { return; }
+            runtime.backgroundLight = settings;
+            runtime.backgroundLightFailed = false;
         }
         runtime.dirty.store(true);
     }
@@ -1916,6 +1986,7 @@ namespace ScreenshotLightingAssistant::RuntimeLight
             runtime.toolWindowHotkeyCapture = false;
             runtime.toolWindowModifiers.Reset();
             runtime.toolWindowHotkey = {};
+            runtime.toolWindowKeyDown = false;
             runtime.toolWindowHotkeyName = "未設定";
         }
         runtime.toolWindowSaveRevision.fetch_add(1);
@@ -1943,63 +2014,68 @@ namespace ScreenshotLightingAssistant::RuntimeLight
                 ToolWindowHotkeySettings candidate{code, runtime.toolWindowModifiers.Mask()};
                 if (code != kNoToolWindowHotkey && ValidToolWindowHotkeySettings(candidate)) {
                     runtime.toolWindowHotkey = candidate;
+                    runtime.toolWindowKeyDown = true;
                     runtime.toolWindowHotkeyName = runtime.ResolveToolWindowHotkeyName(candidate);
                     runtime.toolWindowHotkeyCapture = false;
                     runtime.toolWindowModifiers.Reset();
                     save = true;
                 }
+            } else if (code == runtime.toolWindowHotkey.key && !pressed) {
+                runtime.toolWindowKeyDown = false;
             } else if (ToolWindowHotkeyMatches(runtime.toolWindowHotkey, code,
                     runtime.toolWindowModifiers.Mask(), initialDown)) {
                 const auto state = runtime.session.Get();
                 auto* ui = RE::UI::GetSingleton();
                 if (state.ready && !state.blocked && !runtime.mainMenu && !runtime.loadingMenu && ui &&
                     !ui->IsMenuOpen(RE::Console::MENU_NAME)) {
-                    toggle = true;
+                    toggle = !runtime.toolWindowKeyDown;
+                    runtime.toolWindowKeyDown = true;
                     consumed = true;
                 }
             }
         }
         if (save) { runtime.toolWindowSaveRevision.fetch_add(1); }
-        if (toggle) { runtime.toolWindowToggleRequested.store(true); }
+        if (toggle) {
+            runtime.toolWindowToggleRequested.store(true);
+            logger::info("Tool-window shortcut accepted via game input");
+        }
         return consumed;
     }
 
-    void PollPhotoModeToolWindowHotkey()
+    void PollToolWindowHotkey(bool menuTextInput)
     {
         auto& runtime = Runtime::Get();
         const bool photoModeActive = PhotoModeIsActive();
         ToolWindowHotkeySettings settings;
-        bool capture{};
         {
             std::scoped_lock lock(runtime.mutex);
-            if (!photoModeActive) {
-                if (runtime.photoModeToolWindowFallbackActive) {
-                    // Photo Mode can swallow modifier-release events while an
-                    // ImGui item is active. Never carry that stale state back to
-                    // the normal event-driven input path.
-                    runtime.toolWindowModifiers.Reset();
-                }
-                runtime.photoModeToolWindowFallbackActive = false;
-                runtime.photoModeToolWindowKeyDown = false;
-                return;
+            if (!photoModeActive && runtime.photoModeToolWindowFallbackActive) {
+                // Photo Mode can swallow modifier-release events.
+                runtime.toolWindowModifiers.Reset();
             }
-            runtime.photoModeToolWindowFallbackActive = true;
+            runtime.photoModeToolWindowFallbackActive = photoModeActive;
             settings = runtime.toolWindowHotkey;
-            capture = runtime.toolWindowHotkeyCapture;
         }
 
         const bool foreground = GameProcessOwnsForegroundWindow();
-        const bool valid = ValidToolWindowHotkeySettings(settings) &&
-            settings.key != kNoToolWindowHotkey;
-        const bool keyDown = foreground && valid && AsyncToolWindowKeyDown(settings.key);
-        const auto modifiers = foreground ? AsyncToolWindowModifierMask() : 0;
+        const auto virtualKey = settings.key != kNoToolWindowHotkey ?
+            ToolWindowVirtualKeyFromScanCode(settings.key) : 0;
+        const bool poll = virtualKey != 0 && (photoModeActive || settings.key == kToolWindowColonScanCode);
+        const bool keyDown = foreground && poll && (GetAsyncKeyState(static_cast<int>(virtualKey)) & 0x8000) != 0;
+        const auto modifiers = keyDown ? AsyncToolWindowModifierMask() : 0;
         bool toggle{};
         {
             std::scoped_lock lock(runtime.mutex);
-            const bool initialDown = keyDown && !runtime.photoModeToolWindowKeyDown;
-            runtime.photoModeToolWindowKeyDown = keyDown;
-            if (capture || !ToolWindowHotkeyMatches(runtime.toolWindowHotkey,
-                    settings.key, modifiers, initialDown)) {
+            if (settings != runtime.toolWindowHotkey) { return; }
+            if (!keyDown) {
+                // Outside a supported polling path, use game release events.
+                if (poll || !foreground) { runtime.toolWindowKeyDown = false; }
+                return;
+            }
+            if (!poll || runtime.toolWindowKeyDown) { return; }
+            runtime.toolWindowKeyDown = true;
+            if (runtime.toolWindowHotkeyCapture || runtime.persistentHotkeyCapture || menuTextInput ||
+                !ToolWindowHotkeyMatches(settings, settings.key, modifiers, true)) {
                 return;
             }
             const auto state = runtime.session.Get();
@@ -2009,7 +2085,10 @@ namespace ScreenshotLightingAssistant::RuntimeLight
                 toggle = true;
             }
         }
-        if (toggle) { runtime.toolWindowToggleRequested.store(true); }
+        if (toggle) {
+            runtime.toolWindowToggleRequested.store(true);
+            logger::info("Tool-window shortcut accepted via Windows key state (Photo Mode={})", photoModeActive);
+        }
     }
 
     bool ConsumeToolWindowToggleRequest()

@@ -42,17 +42,18 @@ namespace ScreenshotLightingAssistant
     };
 
     struct FaceControlsLayout { WindowRectangle toggle, settings; };
-    inline FaceControlsLayout CalculateFaceControls(float canvas)
+    inline FaceControlsLayout CalculateFaceControls(float canvas, float scale = 1.0F)
     {
         // Two explicit hit targets just below the Actor circle, inside the ring.
-        const float y = canvas * 0.5F + std::min(44.0F, canvas * 0.13F) * 1.25F + 4.0F;
-        return { { canvas * 0.5F - 35.0F, y, 32.0F, 32.0F },
-            { canvas * 0.5F + 3.0F, y, 32.0F, 32.0F } };
+        const float y = canvas * 0.5F + std::min(44.0F * scale, canvas * 0.13F) * 1.25F + 4.0F * scale;
+        const float size = 32.0F * scale;
+        return { { canvas * 0.5F - 35.0F * scale, y, size, size },
+            { canvas * 0.5F + 3.0F * scale, y, size, size } };
     }
 
-    inline float LightSlotGroupGap(float font, float spacing)
+    inline float LightSlotGroupGap(float font, float spacing, float scale = 1.0F)
     {
-        return std::max(12.0F, spacing + font * 0.35F);
+        return std::max(12.0F * scale, spacing + font * 0.35F);
     }
 
     struct RangeControlLayout { float sliderWidth; bool sameRow; };
@@ -83,9 +84,9 @@ namespace ScreenshotLightingAssistant
         float cameraX, cameraY, height;
     };
 
-    inline DiagramFooterLayout CalculateDiagramFooter(float canvas, float frame)
+    inline DiagramFooterLayout CalculateDiagramFooter(float canvas, float frame, float scale = 1.0F)
     {
-        const float y = std::max(canvas * 0.94F + 4.0F, canvas + 5.0F - frame * 0.5F);
+        const float y = std::max(canvas * 0.94F + 4.0F * scale, canvas + 5.0F * scale - frame * 0.5F);
         // Fine adjustment follows this camera reserve inside the diagram column.
         return { canvas * 0.5F, y + frame * 0.5F, y + frame };
     }

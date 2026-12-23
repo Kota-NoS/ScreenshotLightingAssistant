@@ -7,6 +7,7 @@
 namespace ScreenshotLightingAssistant
 {
     inline constexpr std::uint32_t kNoToolWindowHotkey = 0;
+    inline constexpr std::uint32_t kToolWindowColonScanCode = 0x92U;
     inline constexpr std::uint8_t kToolWindowModifierShift = 1U << 0U;
     inline constexpr std::uint8_t kToolWindowModifierControl = 1U << 1U;
     inline constexpr std::uint8_t kToolWindowModifierAlt = 1U << 2U;
@@ -39,7 +40,7 @@ namespace ScreenshotLightingAssistant
     [[nodiscard]] bool ToolWindowHotkeyMatches(const ToolWindowHotkeySettings& settings,
         std::uint32_t scanCode, std::uint8_t modifiers, bool initialDown) noexcept;
     // Converts Skyrim/DirectInput scan codes to the Win32 virtual-key values
-    // used by the Photo Mode fallback poll. Returns zero when unmappable.
+    // used by the shortcut fallback poll. Returns zero when unmappable.
     [[nodiscard]] std::uint32_t ToolWindowVirtualKeyFromScanCode(std::uint32_t scanCode) noexcept;
     std::string EncodeToolWindowHotkeySettings(const ToolWindowHotkeySettings& settings);
     bool DecodeToolWindowHotkeySettings(const std::string& contents, ToolWindowHotkeySettings& settings);

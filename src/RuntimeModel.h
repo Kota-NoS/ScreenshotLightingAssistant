@@ -49,7 +49,54 @@ namespace ScreenshotLightingAssistant
     inline constexpr std::size_t kFaceRuntimeSlot = kManualLightCount;
     inline constexpr std::size_t kPersistentFaceRuntimeSlot = kManualLightCount + 1;
     inline constexpr std::size_t kScreenPlacementRuntimeSlot = kManualLightCount + 2;
-    inline constexpr std::size_t kRuntimeLightCount = kManualLightCount + 3;
+    inline constexpr std::size_t kBackgroundRuntimeSlot = kManualLightCount + 3;
+    inline constexpr std::size_t kRuntimeLightCount = kBackgroundRuntimeSlot + 1;
+
+    inline constexpr float kBackgroundStrengthMax = 6.0F;
+    inline constexpr float kBackgroundRangeMin = 1.5F;
+    inline constexpr float kBackgroundRangeMax = 8.0F;
+    inline constexpr float kBackgroundHorizontalLimit = 3.0F;
+    inline constexpr float kBackgroundHeightMax = 3.0F;
+    inline constexpr float kBackgroundDepthMax = 6.0F;
+
+    struct BackgroundLightSettings
+    {
+        bool enabled{};
+        float strength{1.5F};
+        float range{3.5F};
+        float horizontal{};
+        float height{1.2F};
+        float depth{0.65F};
+        LightTint tint{1.0F, 1.0F, 1.0F};
+        bool operator==(const BackgroundLightSettings&) const = default;
+    };
+
+    inline bool ValidBackgroundLightSettings(const BackgroundLightSettings& light)
+    {
+        const auto within = [](float value, float lo, float hi) { return value >= lo && value <= hi; };
+        return within(light.strength, 0.0F, kBackgroundStrengthMax) &&
+            within(light.range, kBackgroundRangeMin, kBackgroundRangeMax) &&
+            within(light.horizontal, -kBackgroundHorizontalLimit, kBackgroundHorizontalLimit) &&
+            within(light.height, 0.0F, kBackgroundHeightMax) &&
+            within(light.depth, 0.0F, kBackgroundDepthMax) && ValidTint(light.tint);
+    }
+
+    inline bool BackgroundLightRequested(const LightSessionSnapshot& session, const BackgroundLightSettings& light)
+    {
+        return session.ready && !session.blocked && session.running && light.enabled && light.strength > 0.0F;
+    }
+
+    inline LightSettings BackgroundSpotlightSettings(const BackgroundLightSettings& background)
+    {
+        LightSettings light;
+        light.intensity = background.strength;
+        light.range = background.range;
+        light.customTint = background.tint;
+        // Skyrim's frustum light uses the shadow-capable registration path.
+        light.castsShadow = true;
+        light.shadowProjection = ShadowProjection::Spot;
+        return light;
+    }
     inline std::optional<LightSettings> RuntimeSettings(const Scene& scene, std::size_t slot)
     {
         if (slot < scene.size()) { return scene[slot]; }
@@ -206,6 +253,16 @@ namespace ScreenshotLightingAssistant
     {
         return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
     }
+    inline std::optional<LightVector> BackgroundLightPosition(LightVector feet, const CameraBasis& basis,
+        const BackgroundLightSettings& light)
+    {
+        const LightVector position{
+            feet.x + (basis.right.x * light.horizontal - basis.front.x * light.depth) * kUnitsPerMetre,
+            feet.y + (basis.right.y * light.horizontal - basis.front.y * light.depth) * kUnitsPerMetre,
+            feet.z + light.height * kUnitsPerMetre
+        };
+        return Finite(position) ? std::optional{position} : std::nullopt;
+    }
     inline LightVector Cross(LightVector a, LightVector b)
     {
         return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x };
@@ -359,6 +416,11 @@ namespace ScreenshotLightingAssistant
         if (!std::isfinite(length) || length < 1.0F) { return std::nullopt; }
         const LightVector front{ x / length, y / length, 0 };
         return CameraBasis{ front, { -front.y, front.x, 0 } };
+    }
+
+    inline std::optional<SpotlightBasis> AimBackgroundSpotlight(const CameraBasis& basis)
+    {
+        return AimSpotlight({}, { -basis.front.x, -basis.front.y, 0.0F });
     }
     inline std::optional<LightVector> FaceLightPosition(LightVector head, LightVector camera, float heightOffset)
     {

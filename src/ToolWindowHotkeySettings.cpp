@@ -86,6 +86,12 @@ namespace ScreenshotLightingAssistant
     std::uint32_t ToolWindowVirtualKeyFromScanCode(std::uint32_t scanCode) noexcept
     {
         if (scanCode > kMaximumKeyboardScanCode) { return 0; }
+        // DirectInput's DIK_COLON is a Japanese punctuation code, not an E0
+        // scan code. Only accept a layout with a dedicated unshifted colon key.
+        if (scanCode == kToolWindowColonScanCode) {
+            const SHORT key = VkKeyScanW(L':');
+            return key >= 0 && (key & 0xFF00U) == 0 ? static_cast<std::uint32_t>(key) : 0;
+        }
         // DirectInput stores extended set-1 scan codes by setting bit 7. Win32
         // expects E0 in the high byte for MAPVK_VSC_TO_VK_EX instead.
         if (scanCode == 0xC5U) { return VK_PAUSE; }

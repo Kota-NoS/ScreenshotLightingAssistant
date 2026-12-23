@@ -14,6 +14,9 @@
 #include "PhotoEffectMotion.h"
 #include "ScreenOverlaySettings.h"
 #include "ToolWindowHotkeySettings.h"
+#include "ToolWindowScale.h"
+#include <Windows.h>
+#undef near
 #include <regex>
 #include <set>
 
@@ -1355,6 +1358,61 @@ namespace
         editor.ResetCurrentValues();
         Require(editor.GetScene() == deleted && editor.History().size() == deletedHistory,
             "unplaced slot ignores value reset");
+    }
+
+    void BackgroundLightGeometryAndGating()
+    {
+        BackgroundLightSettings light;
+        Require(ValidBackgroundLightSettings(light) && !light.enabled && light.depth == .65F &&
+            light.strength == 1.5F && light.range == 3.5F,
+            "background spotlight starts off with the configured placement, strength and reach");
+        auto extended = light;
+        for (const float range : {1.5F, 8.0F}) {
+            extended.range = range;
+            Require(ValidBackgroundLightSettings(extended) && BackgroundSpotlightSettings(extended).range == range,
+                "both background range limits reach the runtime spotlight settings");
+        }
+        for (const float range : {std::nextafter(1.5F, 0.0F), std::nextafter(8.0F, 9.0F)}) {
+            extended.range = range;
+            Require(!ValidBackgroundLightSettings(extended), "background values outside the range are rejected");
+        }
+        LightSessionSnapshot session;
+        light.enabled = true;
+        Require(!BackgroundLightRequested(session, light), "background light requires a ready session");
+        session.ready = true;
+        Require(!BackgroundLightRequested(session, light), "background light requires shooting to be running");
+        session.running = true;
+        Require(BackgroundLightRequested(session, light), "background light has an independent renderer slot");
+        session.blocked = true;
+        Require(!BackgroundLightRequested(session, light), "background light is off during loading");
+        session.blocked = false;
+        light.strength = 0.0F;
+        Require(!BackgroundLightRequested(session, light), "zero strength hides a background light");
+        light.strength = 1.0F;
+        light.horizontal = 0.5F;
+        light.depth = 2.0F;
+        const auto spot = BackgroundSpotlightSettings(light);
+        const auto registration = LightRegistrationSettings::From(spot);
+        Require(registration.shadow && registration.spot &&
+            spot.intensity == light.strength && spot.range == light.range && spot.customTint == light.tint,
+            "background uses a frustum registration with the original background controls");
+        for (const LightVector camera : {LightVector{100, 0, 40}, LightVector{0, -100, 20}, LightVector{-40, 90, 0}}) {
+            const auto basis = MakeCameraBasis({}, camera);
+            Require(basis.has_value(), "camera defines the background orientation");
+            const auto aim = AimBackgroundSpotlight(*basis);
+            Require(aim && std::abs(aim->forward.x + basis->front.x) < .001F &&
+                std::abs(aim->forward.y + basis->front.y) < .001F && aim->forward.z == 0.0F,
+                "background cone aims horizontally away from the aligned camera");
+        }
+        const auto position = BackgroundLightPosition({0, 0, 0}, {{1, 0, 0}, {0, 1, 0}}, light);
+        Require(position && std::abs(position->x + 2.0F * kUnitsPerMetre) < .001F &&
+                std::abs(position->y - .5F * kUnitsPerMetre) < .001F &&
+                std::abs(position->z - light.height * kUnitsPerMetre) < .001F,
+            "positive depth goes behind the subject, right follows the camera basis and height starts at the feet");
+        light.depth = std::numeric_limits<float>::quiet_NaN();
+        Require(!ValidBackgroundLightSettings(light) &&
+                !BackgroundLightPosition({0, 0, 0}, {{1, 0, 0}, {0, 1, 0}}, light),
+            "invalid depth is rejected before reaching the renderer");
     }
 
     void FinePositionGeometry()
@@ -2918,6 +2976,13 @@ namespace
         Require(ToolWindowVirtualKeyFromScanCode(0xC5) == 0x13 &&
             ToolWindowVirtualKeyFromScanCode(kMaximumKeyboardScanCode + 1) == 0,
             "Photo Mode fallback handles Pause and rejects out-of-range scan codes");
+        const SHORT colon = VkKeyScanW(L':');
+        const auto colonKey = ToolWindowVirtualKeyFromScanCode(kToolWindowColonScanCode);
+        if (colon >= 0 && (colon & 0xFF00U) == 0) {
+            Require(colonKey == static_cast<std::uint32_t>(colon), "Photo Mode recognizes a dedicated colon key");
+        } else {
+            Require(colonKey == 0, "Photo Mode does not trigger a colon shortcut from another key");
+        }
 
         const auto root = std::filesystem::temp_directory_path() / ("sla-tool-window-hotkey-tests-" +
             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -2945,6 +3010,35 @@ namespace
         Require(corruptBytes == "not a valid tool hotkey\n",
             "invalid tool-window hotkey file remains untouched for diagnosis");
         std::cout << "Tool-window hotkey fixtures: " << root.string() << '\n';
+    }
+
+    void ToolWindowScalePreferences()
+    {
+        const auto root = std::filesystem::temp_directory_path() / ("sla-tool-window-scale-tests-" +
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        Require(std::filesystem::create_directory(root), "tool-window scale fixture is uniquely owned");
+        const auto path = root / "settings" / "tool-window-scale.sla";
+        int loaded = 90;
+        Require(LoadToolWindowScale(path, loaded) && loaded == 100 && !std::filesystem::exists(path),
+            "missing scale preference defaults to 100 percent");
+        for (const int percent : kToolWindowScaleChoices) {
+            Require(SaveToolWindowScale(path, percent) && LoadToolWindowScale(path, loaded) && loaded == percent,
+                "each scale preference round-trips");
+            const float scale = ToolWindowScale(percent);
+            const auto face = CalculateFaceControls(360.0F * scale, scale);
+            const auto footer = CalculateDiagramFooter(360.0F * scale, 34.0F * scale, scale);
+            const auto referenceFace = CalculateFaceControls(360.0F);
+            const auto referenceFooter = CalculateDiagramFooter(360.0F, 34.0F);
+            Require(std::abs(face.toggle.width - referenceFace.toggle.width * scale) < .001F &&
+                    std::abs(face.settings.y - referenceFace.settings.y * scale) < .001F &&
+                    std::abs(footer.height - referenceFooter.height * scale) < .001F,
+                "face controls and the bottom of the diagram follow the same scale");
+        }
+        Require(!SaveToolWindowScale(path, 85) && ToolWindowScale(85) == 1.0F,
+            "unsupported percentages cannot be saved");
+        std::ofstream(path, std::ios::trunc) << "80 extra\n";
+        Require(!LoadToolWindowScale(path, loaded) && !SaveToolWindowScale(path, 100),
+            "a malformed scale preference is preserved");
     }
 
     void PersistentFacePreferences()
@@ -3664,6 +3758,7 @@ int main()
         FinePositionEditing();
         ResetCurrentLightValues();
         FinePositionGeometry();
+        BackgroundLightGeometryAndGating();
         PositionWindowSizing();
         CompactPositionControls();
         ManagementActionRows();
@@ -3689,6 +3784,7 @@ int main()
         StorageMigration();
         TargetSelectionAndUniformDiagrams();
         ToolWindowHotkeyPreferences();
+        ToolWindowScalePreferences();
         PersistentFacePreferences();
         PhotoEffectPreferences();
         ScreenOverlayComposition();

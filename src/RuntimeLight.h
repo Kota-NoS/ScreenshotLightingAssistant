@@ -55,6 +55,9 @@ namespace ScreenshotLightingAssistant::RuntimeLight
         PhotoEffectSettings photoEffect;
         std::size_t activePhotoEffects{};
         ScreenPlacementView screenPlacement;
+        BackgroundLightSettings backgroundLight;
+        bool backgroundLightActive{};
+        bool backgroundLightFailed{};
     };
     enum class TargetAction { Refresh, Nearby, Console, Crosshair, Player };
     void RequestTarget(std::uint64_t epoch, TargetAction action, std::uint64_t revision = 0, std::size_t index = 0);
@@ -70,6 +73,7 @@ namespace ScreenshotLightingAssistant::RuntimeLight
     void SetPersistentFaceEnabled(bool enabled);
     void SetPersistentFaceSettings(const PersistentFaceSettings& settings);
     void SetPhotoEffectSettings(const PhotoEffectSettings& settings);
+    void SetBackgroundLightSettings(std::uint64_t epoch, const BackgroundLightSettings& settings);
     bool BeginScreenPlacement(const LightSettings& settings);
     void UpdateScreenPlacement(float x, float y, float width, float height);
     void SyncScreenPlacementViewport(float width, float height);
@@ -96,9 +100,7 @@ namespace ScreenshotLightingAssistant::RuntimeLight
     // Updates modifier state for both press and release events. Returns true when
     // capture or a configured open/close hotkey consumed the keyboard event.
     bool HandleToolWindowKeyboardEvent(std::uint32_t code, bool pressed, bool initialDown);
-    // SKSE Menu Framework skips addon callbacks while another ImGui control is
-    // active. Photo Mode is such a full-screen ImGui UI, so poll only while its
-    // official active-state export is true and preserve the normal path elsewhere.
-    void PollPhotoModeToolWindowHotkey();
+    // Covers Photo Mode and the dedicated Japanese colon key during gameplay.
+    void PollToolWindowHotkey(bool menuTextInput);
     bool ConsumeToolWindowToggleRequest();
 }
