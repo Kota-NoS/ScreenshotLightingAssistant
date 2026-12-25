@@ -1,4 +1,4 @@
-Added a dedicated Background Light to illuminate walls and backdrops behind the subject. Adjust its intensity, reach, color, and position from the BG Light panel.
-Added 70%, 80%, 90%, and 100% UI size options for the standalone window. Your selection is saved between game launches.
-The standalone window now opens in the upper-right corner on first use.
-Improved shortcut detection for the colon key on Japanese keyboards.
+Added support for opening Screenshot Lighting Assistant from compatible camera mods.
+The lighting panel opens on the left and can be hidden during capture while the lights stay active.
+Other mods can use the same optional SLA_ToolWindowV1 API.
+Added a separate UI size setting for the preset window, from 100% down to 60%.

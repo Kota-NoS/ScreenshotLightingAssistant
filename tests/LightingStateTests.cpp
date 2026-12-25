@@ -104,7 +104,23 @@ namespace
         Require(geometry.Resolve(work) == WindowRectangle{720, 320, 1120, 800}, "first gallery opens centered");
         const WindowRectangle chosen{1400, 60, 1000, 900};
         geometry.Remember(chosen);
-        Require(geometry.Resolve(work) == chosen && !geometry.NeedsClamp(work), "reopening preserves moved/resized gallery exactly");
+        Require(geometry.Resolve(work) == chosen && !geometry.NeedsResize(work), "reopening preserves moved/resized gallery exactly");
+        const float compactScale = ToolWindowScale(60, kPresetWindowScaleChoices.back());
+        const auto compact = geometry.Resolve(work, compactScale);
+        Require(geometry.NeedsResize(work, compactScale) && compact.x == chosen.x && compact.y == chosen.y &&
+            std::abs(compact.width - 600.0F) < .01F && std::abs(compact.height - 540.0F) < .01F,
+            "a scale change resizes the preset window around its current top-left corner");
+        geometry.Remember(compact, compactScale);
+        const auto expanded = geometry.Resolve(work);
+        Require(!geometry.NeedsResize(work, compactScale) && expanded.x == chosen.x && expanded.y == chosen.y &&
+            std::abs(expanded.width - chosen.width) < .01F && std::abs(expanded.height - chosen.height) < .01F,
+            "the preset window retains its size while open and restores the original size at 100 percent");
+        const auto fullCard = UI::CalculatePresetCardLayout(360.0F, 24.0F, 168.0F, 4);
+        const auto compactCard = UI::CalculatePresetCardLayout(216.0F, 14.4F, 100.8F, 4, compactScale);
+        Require(fullCard.horizontal && compactCard.horizontal &&
+            std::abs(compactCard.height - fullCard.height * compactScale) < .01F &&
+            std::abs(compactCard.diagramSize - fullCard.diagramSize * compactScale) < .01F,
+            "four-row preset cards preserve their layout at 60 percent");
         for (const auto viewport : {work, WindowRectangle{100, 50, 1280, 720}, WindowRectangle{-1920, 0, 1920, 1080},
                  WindowRectangle{0, 0, 320, 240}, WindowRectangle{0, 0, 3840, 2160}}) {
             for (const auto rectangle : {chosen, WindowRectangle{-500, -500, 1120, 800},
@@ -117,7 +133,7 @@ namespace
                 Require(restored.width > 0 && restored.height > 0 && restored.width <= viewport.width * .95F + .01F &&
                     restored.height <= viewport.height * .95F + .01F, "gallery obeys viewport-scaled size constraints");
                 geometry.Remember(restored);
-                Require(!geometry.NeedsClamp(viewport) && geometry.Resolve(viewport) == restored, "clamp settles without resize oscillation");
+                Require(!geometry.NeedsResize(viewport) && geometry.Resolve(viewport) == restored, "clamp settles without resize oscillation");
             }
         }
     }
@@ -3036,6 +3052,12 @@ namespace
         }
         Require(!SaveToolWindowScale(path, 85) && ToolWindowScale(85) == 1.0F,
             "unsupported percentages cannot be saved");
+        const auto presetPath = path.parent_path() / "preset-window-scale.sla";
+        constexpr int presetMinimum = kPresetWindowScaleChoices.back();
+        Require(SaveToolWindowScale(presetPath, 60, presetMinimum) &&
+            LoadToolWindowScale(presetPath, loaded, presetMinimum) && loaded == 60 &&
+            !SaveToolWindowScale(path, 60) && !SaveToolWindowScale(presetPath, 50, presetMinimum),
+            "the preset preference independently supports 60 percent");
         std::ofstream(path, std::ios::trunc) << "80 extra\n";
         Require(!LoadToolWindowScale(path, loaded) && !SaveToolWindowScale(path, 100),
             "a malformed scale preference is preserved");

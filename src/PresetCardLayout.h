@@ -34,28 +34,32 @@ namespace ScreenshotLightingAssistant::UI
         float titleHeight;
     };
 
-    inline float MinimumPresetCardWidth(float a_labelTextWidth)
+    inline float MinimumPresetCardWidth(float a_labelTextWidth, float scale = 1.0F)
     {
-        return 16.0F + 144.0F + 6.0F + a_labelTextWidth + 16.0F;
+        return a_labelTextWidth + 182.0F * scale;
     }
 
-    inline PresetCardLayout CalculatePresetCardLayout(float a_width, float a_fontHeight, float a_labelTextWidth, int a_count)
+    inline PresetCardLayout CalculatePresetCardLayout(float a_width, float a_fontHeight, float a_labelTextWidth, int a_count,
+        float scale = 1.0F)
     {
-        constexpr float padding = 8.0F;
-        constexpr float gap = 6.0F;
+        const float padding = 8.0F * scale;
+        const float gap = 6.0F * scale;
         constexpr float cameraHeight = 15.0F;
         const float inner = std::max(1.0F, a_width - padding * 2.0F);
         const float titleHeight = a_fontHeight * 2.0F;
-        const float labelWidth = a_labelTextWidth + 16.0F;
-        const float rowHeight = a_fontHeight + 4.0F;
-        constexpr float rowGap = 3.0F;
+        const float labelWidth = a_labelTextWidth + 16.0F * scale;
+        const float rowHeight = a_fontHeight + 4.0F * scale;
+        const float rowGap = 3.0F * scale;
         // Three regular-light rows keep ordinary cards aligned. A saved screen
         // placement light adds one explicit fourth row rather than overlapping
         // the title or diagram.
         const int rows = std::clamp(a_count, 3, 4);
         const float rowsHeight = rowHeight * rows + rowGap * (rows - 1);
-        const bool horizontal = a_width >= MinimumPresetCardWidth(a_labelTextWidth);
-        const float diagram = horizontal ? std::clamp(inner - gap - labelWidth, 144.0F, 168.0F) : std::min(inner, 168.0F);
+        const bool horizontal = a_width >= MinimumPresetCardWidth(a_labelTextWidth, scale);
+        const float minimumDiagram = 144.0F * scale;
+        const float maximumDiagram = 168.0F * scale;
+        const float diagram = horizontal ? std::clamp(inner - gap - labelWidth, minimumDiagram, maximumDiagram) :
+            std::min(inner, maximumDiagram);
         const float diagramHeight = diagram + cameraHeight * (diagram / 140.0F);
         if (horizontal) {
             const float bodyHeight = std::max(diagramHeight, titleHeight + gap + rowsHeight);

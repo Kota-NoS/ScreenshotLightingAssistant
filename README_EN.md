@@ -1,6 +1,13 @@
-# Screenshot Lighting Assistant 0.5.0
+# Screenshot Lighting Assistant 0.6.0
 
 Photography lighting for Skyrim SE/AE with three subject-relative lights, a fourth screen-placement light, an independent photography face fill, and an optional persistent player face light.
+
+## Version 0.6.0
+
+- The preset window has its own UI size setting, from 100% down to 60%. It can be resized while comparing presets, and its scale is saved between game launches.
+
+- The **Lighting** button in compatible camera mods opens SLA on the left through the [tool window API](TOOL_WINDOW_API.md). The camera mod can hide the panel during capture while keeping the lights active.
+- If you use the earlier lighting bridge patch, disable it in your mod manager when upgrading to 0.6.0 so the updated DLL takes precedence.
 
 ## Version 0.5.0
 

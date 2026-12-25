@@ -2,8 +2,8 @@ $ErrorActionPreference = 'Stop'
 
 $project = $PSScriptRoot
 $out = Join-Path $project 'outputs'
-$version = '0.5.0'
-$releaseLabel = 'ScreenshotLightingAssistant-0.5.0'
+$version = '0.6.0'
+$releaseLabel = 'ScreenshotLightingAssistant-0.6.0'
 
 $installStage = Join-Path $out ($releaseLabel + '-MO2')
 $sourceStage = Join-Path $out ($releaseLabel + '-source')
@@ -20,7 +20,7 @@ foreach ($path in @($installStage, $sourceStage, $symbolsStage, $installZip, $so
 
 $dll = Join-Path $project ('build/artifacts/' + $version + '/ScreenshotLightingAssistant.dll')
 $pdb = Join-Path $project ('build/artifacts/' + $version + '/ScreenshotLightingAssistant.pdb')
-if ((Get-Item -LiteralPath $dll).VersionInfo.FileVersion -ne '0.5.0.0') {
+if ((Get-Item -LiteralPath $dll).VersionInfo.FileVersion -ne '0.6.0.0') {
     throw 'Wrong DLL version'
 }
 
@@ -38,6 +38,8 @@ $installFiles = [ordered]@{
     'textures/ScreenshotLightingAssistant/effects/snow_crystal_atlas.dds' = (Join-Path $project 'textures/ScreenshotLightingAssistant/effects/snow_crystal_atlas.dds')
     'docs/ScreenshotLightingAssistant/README_JA.md' = (Join-Path $project 'README_JA.md')
     'docs/ScreenshotLightingAssistant/README_EN.md' = (Join-Path $project 'README_EN.md')
+    'docs/ScreenshotLightingAssistant/TOOL_WINDOW_API.md' = (Join-Path $project 'TOOL_WINDOW_API.md')
+    'docs/ScreenshotLightingAssistant/CHANGELOG_EN.txt' = (Join-Path $project 'CHANGELOG_EN.txt')
     'docs/ScreenshotLightingAssistant/RELEASE_CHECKLIST_JA.md' = (Join-Path $project 'RELEASE_CHECKLIST_JA.md')
     'docs/ScreenshotLightingAssistant/VALIDATION_RESULTS_JA.md' = (Join-Path $project 'VALIDATION_RESULTS_JA.md')
     'docs/ScreenshotLightingAssistant/DEPENDENCIES.md' = (Join-Path $project 'DEPENDENCIES.md')
@@ -84,6 +86,8 @@ foreach ($file in @(
     'README_EN.md',
     'README_JA.md',
     'README_TEST.md',
+    'TOOL_WINDOW_API.md',
+    'CHANGELOG_EN.txt',
     'RELEASE_CHECKLIST_JA.md',
     'VALIDATION_RESULTS_JA.md',
     'ENGINE_NOTES.md',

@@ -9,13 +9,13 @@ namespace ScreenshotLightingAssistant
 {
     namespace
     {
-        bool ReadScale(const std::filesystem::path& path, int& percent)
+        bool ReadScale(const std::filesystem::path& path, int& percent, int minimum)
         {
             std::error_code error;
             if (std::filesystem::file_size(path, error) > 32 || error) { return false; }
             std::ifstream stream(path);
             int parsed{};
-            if (!(stream >> parsed) || !ValidToolWindowScale(parsed)) { return false; }
+            if (!(stream >> parsed) || !ValidToolWindowScale(parsed, minimum)) { return false; }
             stream >> std::ws;
             if (!stream.eof() || stream.bad()) { return false; }
             percent = parsed;
@@ -23,23 +23,23 @@ namespace ScreenshotLightingAssistant
         }
     }
 
-    bool LoadToolWindowScale(const std::filesystem::path& path, int& percent)
+    bool LoadToolWindowScale(const std::filesystem::path& path, int& percent, int minimum)
     {
         std::error_code error;
         if (!std::filesystem::exists(path, error) && !error) {
             percent = 100;
             return true;
         }
-        return !error && ReadScale(path, percent);
+        return !error && ReadScale(path, percent, minimum);
     }
 
-    bool SaveToolWindowScale(const std::filesystem::path& path, int percent)
+    bool SaveToolWindowScale(const std::filesystem::path& path, int percent, int minimum)
     {
-        if (path.empty() || !ValidToolWindowScale(percent)) { return false; }
+        if (path.empty() || !ValidToolWindowScale(percent, minimum)) { return false; }
         std::error_code error;
         const bool exists = std::filesystem::exists(path, error);
         int previous{};
-        if (error || (exists && !ReadScale(path, previous))) { return false; }
+        if (error || (exists && !ReadScale(path, previous, minimum))) { return false; }
         if (!path.parent_path().empty()) {
             std::filesystem::create_directories(path.parent_path(), error);
             if (error) { return false; }

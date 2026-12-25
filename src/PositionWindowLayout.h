@@ -16,12 +16,15 @@ namespace ScreenshotLightingAssistant
     class PresetWindowGeometry
     {
     public:
-        WindowRectangle Resolve(WindowRectangle work) const
+        WindowRectangle Resolve(WindowRectangle work, float scale = 1.0F) const
         {
             const float maxWidth = std::max(1.0F, work.width * .95F);
             const float maxHeight = std::max(1.0F, work.height * .95F);
-            const float width = std::clamp(saved_ ? saved_->width : 1120.0F, std::min(340.0F, maxWidth), maxWidth);
-            const float height = std::clamp(saved_ ? saved_->height : 800.0F, std::min(300.0F, maxHeight), maxHeight);
+            const float ratio = scale / appliedScale_;
+            const float width = std::clamp(saved_ ? saved_->width * ratio : 1120.0F * scale,
+                std::min(340.0F * scale, maxWidth), maxWidth);
+            const float height = std::clamp(saved_ ? saved_->height * ratio : 800.0F * scale,
+                std::min(300.0F * scale, maxHeight), maxHeight);
             return {
                 std::clamp(saved_ ? saved_->x : work.x + (work.width - width) * .5F,
                     work.x, work.x + std::max(0.0F, work.width - width)),
@@ -29,10 +32,15 @@ namespace ScreenshotLightingAssistant
                     work.y, work.y + std::max(0.0F, work.height - height)),
                 width, height };
         }
-        bool NeedsClamp(WindowRectangle work) const { return saved_ && *saved_ != Resolve(work); }
-        void Remember(WindowRectangle rectangle) { saved_ = rectangle; }
+        bool NeedsResize(WindowRectangle work, float scale = 1.0F) const { return saved_ && *saved_ != Resolve(work, scale); }
+        void Remember(WindowRectangle rectangle, float scale = 1.0F)
+        {
+            saved_ = rectangle;
+            appliedScale_ = scale;
+        }
     private:
         std::optional<WindowRectangle> saved_;
+        float appliedScale_{1.0F};
     };
 
     struct PositionWindowLayout

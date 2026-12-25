@@ -1,7 +1,7 @@
 set_xmakever("3.0.0")
 
 local plugin_name = "ScreenshotLightingAssistant"
-local plugin_version = "0.5.0"
+local plugin_version = "0.6.0"
 local commonlib_dir = os.getenv("COMMONLIB_SSE_FOLDER") or "lib/commonlibsse-ng"
 
 set_project(plugin_name)

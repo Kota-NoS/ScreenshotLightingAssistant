@@ -53,6 +53,9 @@ namespace ScreenshotLightingAssistant::UI
         PresetPicker g_presetPicker;
         PresetWindowGeometry g_presetGeometry;
         bool g_focusPresetWindow{};
+        int g_presetWindowPercent{100};
+        std::filesystem::path g_presetWindowScalePath;
+        const char* g_presetWindowScaleError{};
         bool g_registered{ false };
         bool g_positionWindowOpen{ false };
         bool g_focusPositionWindow{ false };
@@ -76,12 +79,19 @@ namespace ScreenshotLightingAssistant::UI
         SKSEMenuFramework::Model::WindowInterface* g_screenPlacementWindow{};
         SKSEMenuFramework::Model::WindowInterface* g_toolWindow{};
         bool g_toolWindowWasOpen{};
+        bool g_externalToolWindow{};
+        bool g_placeExternalToolWindow{};
         int g_toolWindowPercent{100};
         std::filesystem::path g_toolWindowScalePath;
         const char* g_toolWindowScaleError{};
-        std::optional<ImVec2> g_toolWindowReferenceSize;
-        std::optional<ImVec2> g_toolWindowLastSize;
-        float g_appliedToolWindowScale{1.0F};
+        struct ToolWindowGeometry
+        {
+            std::optional<ImVec2> referenceSize;
+            std::optional<ImVec2> lastSize;
+            float appliedScale{1.0F};
+        };
+        ToolWindowGeometry g_standaloneGeometry;
+        ToolWindowGeometry g_externalGeometry;
         bool g_returnToMainAfterScreenPlacement{};
         bool g_returnToToolWindowAfterScreenPlacement{};
         bool g_editScreenPlacement{};
@@ -361,7 +371,42 @@ namespace ScreenshotLightingAssistant::UI
         void UpdateScreenPlacementInteraction(bool controlsCaptureMouse = false);
         void __stdcall RenderScreenPlacementWindow();
         void __stdcall Render();
-        class ToolWindowStyle;
+        class ToolWindowStyle
+        {
+        public:
+            ToolWindowStyle(const ImGuiMCP::ImGuiStyle& original, float scale, bool apply)
+                : original_(original)
+            {
+                if (!apply) { return; }
+                const auto vector = [&](auto id, ImVec2 size) {
+                    ImGuiMCP::PushStyleVar(id, ImVec2{size.x * scale, size.y * scale});
+                    ++count_;
+                };
+                const auto number = [&](auto id, float size) {
+                    ImGuiMCP::PushStyleVar(id, size * scale);
+                    ++count_;
+                };
+                vector(ImGuiMCP::ImGuiStyleVar_WindowPadding, original.WindowPadding);
+                vector(ImGuiMCP::ImGuiStyleVar_WindowMinSize, original.WindowMinSize);
+                vector(ImGuiMCP::ImGuiStyleVar_FramePadding, original.FramePadding);
+                vector(ImGuiMCP::ImGuiStyleVar_ItemSpacing, original.ItemSpacing);
+                vector(ImGuiMCP::ImGuiStyleVar_ItemInnerSpacing, original.ItemInnerSpacing);
+                number(ImGuiMCP::ImGuiStyleVar_IndentSpacing, original.IndentSpacing);
+                number(ImGuiMCP::ImGuiStyleVar_ScrollbarSize, original.ScrollbarSize);
+                number(ImGuiMCP::ImGuiStyleVar_GrabMinSize, original.GrabMinSize);
+                number(ImGuiMCP::ImGuiStyleVar_WindowRounding, original.WindowRounding);
+                number(ImGuiMCP::ImGuiStyleVar_FrameRounding, original.FrameRounding);
+            }
+
+            ~ToolWindowStyle() { if (count_) { ImGuiMCP::PopStyleVar(count_); } }
+            ToolWindowStyle(const ToolWindowStyle&) = delete;
+            ToolWindowStyle& operator=(const ToolWindowStyle&) = delete;
+            const ImGuiMCP::ImGuiStyle& Original() const { return original_; }
+
+        private:
+            ImGuiMCP::ImGuiStyle original_;
+            int count_{};
+        };
         void RenderLighting(float scale, const ToolWindowStyle* standalone);
         void __stdcall RenderToolWindow();
         void __stdcall ProcessToolWindowToggle();
@@ -1200,37 +1245,40 @@ namespace ScreenshotLightingAssistant::UI
             return names[light.type];
         }
 
-        void DrawPresetLightLabel(ImDrawList* a_drawList, const ImVec2& a_origin, float a_width, float a_height, int a_slot, const LightSettings& a_light)
+        void DrawPresetLightLabel(ImDrawList* a_drawList, const ImVec2& a_origin, float a_width, float a_height, int a_slot,
+            const LightSettings& a_light, float uiScale)
         {
             const auto rgb = DisplayTint(a_light);
             const auto tint = a_light.enabled ? Color(rgb[0], rgb[1], rgb[2]) : Color(107, 120, 137);
             // Information only: no nested buttons or independent click targets inside a card.
-            ImGuiMCP::ImDrawListManager::AddRectFilled(a_drawList, a_origin, { a_origin.x + a_width, a_origin.y + a_height }, Color(28, 39, 53), 4.0F, 0);
-            ImGuiMCP::ImDrawListManager::AddRectFilled(a_drawList, { a_origin.x, a_origin.y + 5.0F }, { a_origin.x + 3.0F, a_origin.y + a_height - 5.0F }, tint, 1.0F, 0);
+            ImGuiMCP::ImDrawListManager::AddRectFilled(a_drawList, a_origin, { a_origin.x + a_width, a_origin.y + a_height }, Color(28, 39, 53), 4.0F * uiScale, 0);
+            ImGuiMCP::ImDrawListManager::AddRectFilled(a_drawList, { a_origin.x, a_origin.y + 5.0F * uiScale },
+                { a_origin.x + 3.0F * uiScale, a_origin.y + a_height - 5.0F * uiScale }, tint, uiScale, 0);
             const auto label = std::to_string(a_slot + 1) + ": " + ShortLightName(a_light);
             const auto size = ImGuiMCP::CalcTextSize(label.c_str());
-            const float scale = std::min(1.0F, std::max(1.0F, a_width - 20.0F) / size.x);
-            const ImVec2 textPos{ a_origin.x + 10.0F, a_origin.y + (a_height - size.y * scale) * 0.5F };
+            const float scale = std::min(1.0F, std::max(1.0F, a_width - 20.0F * uiScale) / size.x);
+            const ImVec2 textPos{ a_origin.x + 10.0F * uiScale, a_origin.y + (a_height - size.y * scale) * 0.5F };
             ImGuiMCP::ImDrawListManager::AddText(a_drawList, ImGuiMCP::GetFont(), ImGuiMCP::GetFontSize() * scale, textPos,
                 a_light.enabled ? Color(225, 234, 243) : Color(127, 141, 157), label.c_str());
             if (!a_light.enabled) {
                 const auto number = std::to_string(a_slot + 1);
                 const float numberWidth = ImGuiMCP::CalcTextSize(number.c_str()).x * scale;
                 ImGuiMCP::ImDrawListManager::AddLine(a_drawList, { textPos.x, textPos.y + size.y * scale * 0.8F },
-                    { textPos.x + numberWidth, textPos.y + size.y * scale * 0.2F }, tint, 1.5F);
+                    { textPos.x + numberWidth, textPos.y + size.y * scale * 0.2F }, tint, 1.5F * uiScale);
             }
         }
 
         void DrawPresetScreenPlacementLabel(ImDrawList* drawList, const ImVec2& origin,
-            float width, float height, const ScreenPlacementSettings& screen)
+            float width, float height, const ScreenPlacementSettings& screen, float uiScale)
         {
             const auto rgb = DisplayTint(screen.light);
             const auto accent = screen.enabled ? Color(rgb[0], rgb[1], rgb[2]) : Color(107, 120, 137);
             ImGuiMCP::ImDrawListManager::AddRectFilled(drawList, origin,
-                {origin.x + width, origin.y + height}, Color(28, 39, 53), 4.0F, 0);
+                {origin.x + width, origin.y + height}, Color(28, 39, 53), 4.0F * uiScale, 0);
             ImGuiMCP::ImDrawListManager::AddRectFilled(drawList,
-                {origin.x, origin.y + 5.0F}, {origin.x + 3.0F, origin.y + height - 5.0F}, accent, 1.0F, 0);
-            const float iconScale = std::max(.65F, ImGuiMCP::GetFontSize() / 28.0F);
+                {origin.x, origin.y + 5.0F * uiScale},
+                {origin.x + 3.0F * uiScale, origin.y + height - 5.0F * uiScale}, accent, uiScale, 0);
+            const float iconScale = std::max(.65F * uiScale, ImGuiMCP::GetFontSize() / 28.0F);
             const ImVec2 iconCenter{origin.x + 15.0F * iconScale, origin.y + height * .5F};
             DrawCameraIcon(drawList, iconCenter, iconScale);
             if (!screen.enabled) {
@@ -1242,7 +1290,7 @@ namespace ScreenshotLightingAssistant::UI
             const auto label = ShortLightName(screen.light);
             const auto size = ImGuiMCP::CalcTextSize(label);
             const float textX = origin.x + 31.0F * iconScale;
-            const float scale = std::min(1.0F, std::max(1.0F, origin.x + width - textX - 8.0F) /
+            const float scale = std::min(1.0F, std::max(1.0F, origin.x + width - textX - 8.0F * uiScale) /
                 std::max(1.0F, size.x));
             ImGuiMCP::ImDrawListManager::AddText(drawList, ImGuiMCP::GetFont(),
                 ImGuiMCP::GetFontSize() * scale,
@@ -1250,7 +1298,7 @@ namespace ScreenshotLightingAssistant::UI
                 screen.enabled ? Color(225, 234, 243) : Color(127, 141, 157), label);
         }
 
-        bool DrawPresetCard(const ScenePreset& a_preset, float a_width, float a_labelTextWidth,
+        bool DrawPresetCard(const ScenePreset& a_preset, float a_width, float a_labelTextWidth, float uiScale,
             bool includeFace = false,
             std::optional<ScreenPlacementSettings> screenPlacement = std::nullopt)
         {
@@ -1259,7 +1307,7 @@ namespace ScreenshotLightingAssistant::UI
             const bool showScreenPlacementDetail = screenPlacement && screenPlacement->enabled;
             const int detailRows = VisiblePresetDetailRowCount(a_preset.scene,
                 showScreenPlacementDetail);
-            const auto layout = CalculatePresetCardLayout(a_width, font, a_labelTextWidth, detailRows);
+            const auto layout = CalculatePresetCardLayout(a_width, font, a_labelTextWidth, detailRows, uiScale);
             const float height = layout.height;
             const auto origin = ImGuiMCP::GetCursorScreenPos();
             const bool clicked = ImGuiMCP::Button("##card", { a_width, height });
@@ -1271,9 +1319,11 @@ namespace ScreenshotLightingAssistant::UI
                 const bool matches = a_preset.scene.lights == g_editor.GetScene().lights &&
                     (!includeFace || a_preset.scene.face == g_editor.GetScene().face) &&
                     screenPlacement == RuntimeLight::GetScreenPlacementPreset();
-                ImGuiMCP::ImDrawListManager::AddRectFilled(drawList, origin, end, hovered ? Color(35, 47, 62) : Color(20, 28, 39), 8.0F, 0);
+                ImGuiMCP::ImDrawListManager::AddRectFilled(drawList, origin, end,
+                    hovered ? Color(35, 47, 62) : Color(20, 28, 39), 8.0F * uiScale, 0);
                 ImGuiMCP::ImDrawListManager::AddRect(drawList, origin, end,
-                    (hovered || focused) ? Color(255, 207, 113) : (matches ? Color(158, 125, 66) : Color(65, 82, 104)), 8.0F, 0, 2.0F);
+                    (hovered || focused) ? Color(255, 207, 113) : (matches ? Color(158, 125, 66) : Color(65, 82, 104)),
+                    8.0F * uiScale, 0, 2.0F * uiScale);
                 const auto title = PresetTitleLines(displayName, layout.titleWidth,
                     [](const std::string& text) { return ImGuiMCP::CalcTextSize(text.c_str()).x; });
                 for (std::size_t line = 0; line < title.size(); ++line) {
@@ -1283,7 +1333,7 @@ namespace ScreenshotLightingAssistant::UI
                 }
                 DrawDirectionDiagram(a_preset.scene,
                     {origin.x + layout.diagramX, origin.y + layout.diagramY}, layout.diagramSize, false,
-                    screenPlacement ? std::optional(screenPlacement->enabled) : std::nullopt);
+                    screenPlacement ? std::optional(screenPlacement->enabled) : std::nullopt, uiScale);
                 int row = 0;
                 for (int slot = 0; slot < static_cast<int>(a_preset.scene.size()); ++slot) {
                     const auto& light = a_preset.scene[slot];
@@ -1291,14 +1341,14 @@ namespace ScreenshotLightingAssistant::UI
                         continue;
                     }
                     DrawPresetLightLabel(drawList, { origin.x + layout.labelsX, origin.y + layout.labelsY + row * (layout.rowHeight + layout.rowGap) },
-                        layout.labelsWidth, layout.rowHeight, slot, light);
+                        layout.labelsWidth, layout.rowHeight, slot, light, uiScale);
                     ++row;
                 }
                 if (showScreenPlacementDetail) {
                     DrawPresetScreenPlacementLabel(drawList,
                         {origin.x + layout.labelsX,
                             origin.y + layout.labelsY + row * (layout.rowHeight + layout.rowGap)},
-                        layout.labelsWidth, layout.rowHeight, *screenPlacement);
+                        layout.labelsWidth, layout.rowHeight, *screenPlacement, uiScale);
                 }
             }
             if (hovered) {
@@ -1373,17 +1423,22 @@ namespace ScreenshotLightingAssistant::UI
                 wasOpen = true;
             }
             const auto* viewport = ImGuiMCP::GetMainViewport();
+            if (!viewport) { return; }
+            constexpr int minimumScale = kPresetWindowScaleChoices.back();
+            const float scale = ToolWindowScale(g_presetWindowPercent, minimumScale);
             const ImVec2 maximum{ viewport->WorkSize.x * 0.95F, viewport->WorkSize.y * 0.95F };
             const WindowRectangle work{viewport->WorkPos.x, viewport->WorkPos.y, viewport->WorkSize.x, viewport->WorkSize.y};
-            const auto rectangle = g_presetGeometry.Resolve(work);
-            const auto condition = g_presetGeometry.NeedsClamp(work) ? ImGuiMCP::ImGuiCond_Always : ImGuiMCP::ImGuiCond_Appearing;
+            const auto rectangle = g_presetGeometry.Resolve(work, scale);
+            const auto condition = g_presetGeometry.NeedsResize(work, scale) ? ImGuiMCP::ImGuiCond_Always : ImGuiMCP::ImGuiCond_Appearing;
             ImGuiMCP::SetNextWindowPos({rectangle.x, rectangle.y}, condition);
             ImGuiMCP::SetNextWindowSize({rectangle.width, rectangle.height}, condition);
-            ImGuiMCP::SetNextWindowSizeConstraints({ std::min(340.0F, maximum.x), std::min(300.0F, maximum.y) }, maximum);
+            ImGuiMCP::SetNextWindowSizeConstraints(
+                {std::min(340.0F * scale, maximum.x), std::min(300.0F * scale, maximum.y)}, maximum);
             if (g_focusPresetWindow) {
                 ImGuiMCP::SetNextWindowFocus();
                 g_focusPresetWindow = false;
             }
+            const ToolWindowStyle scaledStyle(*ImGuiMCP::GetStyle(), scale, scale != 1.0F);
             // Keep the gallery readable independently of the framework's transparent theme.
             ImGuiMCP::PushStyleColor(ImGuiMCP::ImGuiCol_PopupBg, Color(12, 18, 27));
             ImGuiMCP::PushStyleColor(ImGuiMCP::ImGuiCol_WindowBg, Color(12, 18, 27));
@@ -1394,7 +1449,8 @@ namespace ScreenshotLightingAssistant::UI
                 ImGuiMCP::ImGuiWindowFlags_NoCollapse | ImGuiMCP::ImGuiWindowFlags_NoSavedSettings);
             const auto position = ImGuiMCP::GetWindowPos();
             const auto size = ImGuiMCP::GetWindowSize();
-            g_presetGeometry.Remember({position.x, position.y, size.x, size.y});
+            g_presetGeometry.Remember({position.x, position.y, size.x, size.y}, scale);
+            ImGuiMCP::SetWindowFontScale(scale);
             if (visible) {
                 const auto* style = ImGuiMCP::GetStyle();
                 const float headerGap = style->ItemSpacing.x + ImGuiMCP::GetFontSize() * .6F;
@@ -1413,6 +1469,25 @@ namespace ScreenshotLightingAssistant::UI
                 if (ImGuiMCP::IsItemHovered()) {
                     Tooltip(Tr("ON：適用後も一覧を開いたまま比較できます。OFF：適用すると閉じます。\n×は画面だけを閉じ、最後に適用した照明を残します。\n位置・サイズとこのチェックはゲーム起動中だけ記憶します。"));
                 }
+                const auto preview = Fmt("{} {}%", Tr("表示サイズ"), g_presetWindowPercent);
+                const float comboWidth = ButtonWidth(preview.c_str()) + ImGuiMCP::GetFrameHeight() + style->ItemInnerSpacing.x;
+                if (header.Place(comboWidth)) { ImGuiMCP::SameLine(0, headerGap); }
+                ImGuiMCP::SetNextItemWidth(std::clamp(ImGuiMCP::GetContentRegionAvail().x, 1.0F, comboWidth));
+                if (ImGuiMCP::BeginCombo("##preset_window_scale", preview.c_str())) {
+                    for (const int percent : kPresetWindowScaleChoices) {
+                        const auto label = Fmt("{}%", percent);
+                        const bool selected = percent == g_presetWindowPercent;
+                        if (ImGuiMCP::Selectable(label.c_str(), selected) && !selected) {
+                            g_presetWindowPercent = percent;
+                            const bool saved = SaveToolWindowScale(g_presetWindowScalePath, percent, minimumScale);
+                            g_presetWindowScaleError = saved ? nullptr : "表示サイズを保存できません。この起動中だけ変更します。";
+                            if (!saved) { logger::warn("Preset-window UI size {}% was not saved", percent); }
+                        }
+                        if (selected) { ImGuiMCP::SetItemDefaultFocus(); }
+                    }
+                    ImGuiMCP::EndCombo();
+                }
+                if (g_presetWindowScaleError) { ImGuiMCP::TextWrapped("%s", Tr(g_presetWindowScaleError)); }
                 const float width = std::max(1.0F, ImGuiMCP::GetContentRegionAvail().x);
                 const float gap = ImGuiMCP::GetStyle()->ItemSpacing.x;
                 const char* help = g_managePresets ? Tr("整理中 / 照明は変わりません") : Tr("カードを選んで適用");
@@ -1425,7 +1500,7 @@ namespace ScreenshotLightingAssistant::UI
                     }
                 };
                 const float labelTextWidth = std::max(ImGuiMCP::CalcTextSize(Tr("3: カスタム")).x, ImGuiMCP::CalcTextSize(Tr("3: ろうそく")).x);
-                const float minimumCard = MinimumPresetCardWidth(labelTextWidth);
+                const float minimumCard = MinimumPresetCardWidth(labelTextWidth, scale);
                 const int columns = std::clamp(static_cast<int>((width + gap) / (minimumCard + gap)), 1, 3);
                 const float cardWidth = (width - gap * (columns - 1)) / columns;
                 std::optional<std::size_t> selected;
@@ -1439,7 +1514,7 @@ namespace ScreenshotLightingAssistant::UI
                         ImGuiMCP::PushID(static_cast<int>(index));
                         ImGuiMCP::BeginGroup();
                         const ScenePreset card{"user", entry.name.c_str(), entry.includeFace ? Tr("フェイスライトを含む") : Tr("通常3灯のみ"), entry.scene};
-                        if (DrawPresetCard(card, cardWidth, labelTextWidth, entry.includeFace,
+                        if (DrawPresetCard(card, cardWidth, labelTextWidth, scale, entry.includeFace,
                                 entry.screenPlacement)) { selectedUser = index; }
                         if (g_managePresets) {
                             ActionRowLayout actions{cardWidth, gap};
@@ -1481,7 +1556,7 @@ namespace ScreenshotLightingAssistant::UI
                     const auto index = samples[ordinal];
                     ImGuiMCP::PushID(kScenePresets[index].id);
                     ImGuiMCP::BeginGroup();
-                    if (DrawPresetCard(kScenePresets[index], cardWidth, labelTextWidth, kScenePresets[index].includeFace)) {
+                    if (DrawPresetCard(kScenePresets[index], cardWidth, labelTextWidth, scale, kScenePresets[index].includeFace)) {
                         selected = index;
                     }
                     if (g_managePresets && g_library) {
@@ -2293,7 +2368,7 @@ namespace ScreenshotLightingAssistant::UI
             if (!g_libraryNotice.empty()) { ImGuiMCP::TextWrapped("%s", g_libraryNotice.c_str()); }
             if (!g_libraryLoadError.empty()) { ImGuiMCP::TextWrapped("%s", StoredError(g_libraryLoadError).c_str()); }
             if (g_library && !g_library->ViewError().empty()) { ImGuiMCP::TextWrapped("%s", StoredError(g_library->ViewError()).c_str()); }
-            const char* storageLabel = Tr("登録の保存先 (?) / 0.5.0");
+            const char* storageLabel = Tr("登録の保存先 (?) / 0.6.0");
             const float footerWidth = ImGuiMCP::GetContentRegionAvail().x;
             if (standalone) { ImGuiMCP::AlignTextToFramePadding(); }
             ImGuiMCP::TextDisabled("%s", storageLabel);
@@ -2690,7 +2765,7 @@ namespace ScreenshotLightingAssistant::UI
                     "白～淡い金色の光の粒が粒ごとに異なる周期でまたたきながら、対象の周囲へ現れます。動きはプリセットまたは詳細調整で設定できます。撮影ライトの開始中だけ表示し、停止・ロード・場所移動で撤去します。ゲームのセーブデータには保存しません。";
                 ImGuiMCP::TextWrapped(Tr(effectDescription));
                 ImGuiMCP::TextWrapped(Tr("粒の大きさ・広がる範囲・不透明度・明るさは別々に調整できます。"));
-                ImGuiMCP::TextWrapped(Tr("0.5.0 撮影エフェクト：初期状態はOFFです。"));
+                ImGuiMCP::TextWrapped(Tr("0.6.0 撮影エフェクト：初期状態はOFFです。"));
             }
             ImGuiMCP::End();
             ImGuiMCP::PopStyleColor();
@@ -3376,43 +3451,6 @@ namespace ScreenshotLightingAssistant::UI
             UpdateScreenPlacementInteraction(DrawScreenPlacementControls(runtime));
         }
 
-        class ToolWindowStyle
-        {
-        public:
-            ToolWindowStyle(const ImGuiMCP::ImGuiStyle& original, float scale, bool apply)
-                : original_(original)
-            {
-                if (!apply) { return; }
-                const auto vector = [&](auto id, ImVec2 size) {
-                    ImGuiMCP::PushStyleVar(id, ImVec2{size.x * scale, size.y * scale});
-                    ++count_;
-                };
-                const auto number = [&](auto id, float size) {
-                    ImGuiMCP::PushStyleVar(id, size * scale);
-                    ++count_;
-                };
-                vector(ImGuiMCP::ImGuiStyleVar_WindowPadding, original.WindowPadding);
-                vector(ImGuiMCP::ImGuiStyleVar_WindowMinSize, original.WindowMinSize);
-                vector(ImGuiMCP::ImGuiStyleVar_FramePadding, original.FramePadding);
-                vector(ImGuiMCP::ImGuiStyleVar_ItemSpacing, original.ItemSpacing);
-                vector(ImGuiMCP::ImGuiStyleVar_ItemInnerSpacing, original.ItemInnerSpacing);
-                number(ImGuiMCP::ImGuiStyleVar_IndentSpacing, original.IndentSpacing);
-                number(ImGuiMCP::ImGuiStyleVar_ScrollbarSize, original.ScrollbarSize);
-                number(ImGuiMCP::ImGuiStyleVar_GrabMinSize, original.GrabMinSize);
-                number(ImGuiMCP::ImGuiStyleVar_WindowRounding, original.WindowRounding);
-                number(ImGuiMCP::ImGuiStyleVar_FrameRounding, original.FrameRounding);
-            }
-
-            ~ToolWindowStyle() { if (count_) { ImGuiMCP::PopStyleVar(count_); } }
-            ToolWindowStyle(const ToolWindowStyle&) = delete;
-            ToolWindowStyle& operator=(const ToolWindowStyle&) = delete;
-            const ImGuiMCP::ImGuiStyle& Original() const { return original_; }
-
-        private:
-            ImGuiMCP::ImGuiStyle original_;
-            int count_{};
-        };
-
         float InitialToolWindowWidth()
         {
             const auto* style = ImGuiMCP::GetStyle();
@@ -3445,7 +3483,7 @@ namespace ScreenshotLightingAssistant::UI
             const float shadow = std::max(buttonsWidth({Tr("影なし"), Tr("全方向の影"), Tr("スポットの影")}),
                 textWidth(Tr("影の補正")) + spacing + buttonsWidth({"0.5", Tr("1 (標準)"), "2", "4", "8"}));
             const auto scaleLabel = Fmt("{} 100%", Tr("表示サイズ"));
-            const float footer = textWidth(Tr("登録の保存先 (?) / 0.5.0")) + spacing + ButtonWidth(scaleLabel.c_str()) +
+            const float footer = textWidth(Tr("登録の保存先 (?) / 0.6.0")) + spacing + ButtonWidth(scaleLabel.c_str()) +
                 frame + style->ItemInnerSpacing.x;
             const float title = textWidth("Screenshot Lighting Assistant") + frame + padding * 2.0F;
             // Reserve room for the vertical scrollbar when an extra status line appears.
@@ -3457,27 +3495,37 @@ namespace ScreenshotLightingAssistant::UI
         {
             const auto* viewport = ImGuiMCP::GetMainViewport();
             const float scale = ToolWindowScale(g_toolWindowPercent);
-            const bool changed = scale != g_appliedToolWindowScale;
+            auto& geometry = g_externalToolWindow ? g_externalGeometry : g_standaloneGeometry;
+            const bool changed = scale != geometry.appliedScale;
             if (viewport) {
                 const float font = ImGuiMCP::GetFontSize();
                 const float margin = std::min(font, std::min(viewport->WorkSize.x, viewport->WorkSize.y) * .05F);
                 const float maximumWidth = std::max(1.0F, viewport->WorkSize.x - font * 2.0F);
                 const float maximumHeight = std::max(1.0F, viewport->WorkSize.y - font * 2.0F);
-                const auto reference = g_toolWindowReferenceSize.value_or(ImVec2{
+                const auto reference = geometry.referenceSize.value_or(ImVec2{
                     std::min(InitialToolWindowWidth(), maximumWidth), std::min(font * 48.0F, maximumHeight)});
                 ImGuiMCP::SetNextWindowSize({
                     std::min(reference.x * scale, maximumWidth),
                     std::min(reference.y * scale, maximumHeight)
                 }, changed ? ImGuiMCP::ImGuiCond_Always : ImGuiMCP::ImGuiCond_FirstUseEver);
-                ImGuiMCP::SetNextWindowPos(
-                    {viewport->WorkPos.x + viewport->WorkSize.x - margin, viewport->WorkPos.y + margin},
-                    ImGuiMCP::ImGuiCond_FirstUseEver, {1.0F, 0.0F});
+                if (g_externalToolWindow) {
+                    if (g_placeExternalToolWindow) {
+                        ImGuiMCP::SetNextWindowPos({viewport->WorkPos.x + margin, viewport->WorkPos.y + margin},
+                            ImGuiMCP::ImGuiCond_Always);
+                        g_placeExternalToolWindow = false;
+                    }
+                } else {
+                    ImGuiMCP::SetNextWindowPos(
+                        {viewport->WorkPos.x + viewport->WorkSize.x - margin, viewport->WorkPos.y + margin},
+                        ImGuiMCP::ImGuiCond_FirstUseEver, {1.0F, 0.0F});
+                }
             }
 
             const ToolWindowStyle style(*ImGuiMCP::GetStyle(), scale, scale != 1.0F);
             bool open = true;
             const bool visible = ImGuiMCP::Begin(
-                "Screenshot Lighting Assistant###sla_tool_window_top_right",
+                g_externalToolWindow ? "Screenshot Lighting Assistant###sla_external_tool_window" :
+                    "Screenshot Lighting Assistant###sla_tool_window_top_right",
                 &open, ImGuiMCP::ImGuiWindowFlags_NoCollapse);
             const auto size = ImGuiMCP::GetWindowSize();
             if (changed && viewport) {
@@ -3488,12 +3536,12 @@ namespace ScreenshotLightingAssistant::UI
                     std::clamp(position.y, work.y, work.y + std::max(0.0F, viewport->WorkSize.y - size.y))
                 });
             }
-            if (!g_toolWindowReferenceSize || (!changed && g_toolWindowLastSize &&
-                    (size.x != g_toolWindowLastSize->x || size.y != g_toolWindowLastSize->y))) {
-                g_toolWindowReferenceSize = ImVec2{size.x / scale, size.y / scale};
+            if (!geometry.referenceSize || (!changed && geometry.lastSize &&
+                    (size.x != geometry.lastSize->x || size.y != geometry.lastSize->y))) {
+                geometry.referenceSize = ImVec2{size.x / scale, size.y / scale};
             }
-            g_toolWindowLastSize = size;
-            g_appliedToolWindowScale = scale;
+            geometry.lastSize = size;
+            geometry.appliedScale = scale;
             ImGuiMCP::SetWindowFontScale(scale);
             if (visible) { RenderLighting(scale, &style); }
             ImGuiMCP::End();
@@ -3501,21 +3549,8 @@ namespace ScreenshotLightingAssistant::UI
             if (!open && g_toolWindow) { g_toolWindow->IsOpen = false; }
         }
 
-        void __stdcall ProcessToolWindowToggle()
+        void SetToolWindowOpen(bool opening, bool external = false)
         {
-            if (!g_toolWindow) { return; }
-            const auto* io = ImGuiMCP::GetIO();
-            RuntimeLight::PollToolWindowHotkey(io && io->WantTextInput);
-            const bool currentlyOpen = g_toolWindow->IsOpen.load();
-            if (g_toolWindowWasOpen && !currentlyOpen) {
-                g_toolHotkeyWindowOpen = false;
-                RuntimeLight::CancelToolWindowHotkeyCapture();
-            }
-            g_toolWindowWasOpen = currentlyOpen;
-            if (!RuntimeLight::ConsumeToolWindowToggleRequest()) { return; }
-
-            const bool opening = !g_toolWindow->IsOpen.load();
-            logger::info("Tool-window shortcut: {}", opening ? "opening" : "closing");
             if (!opening) {
                 g_toolWindow->IsOpen = false;
                 g_toolWindowWasOpen = false;
@@ -3543,8 +3578,27 @@ namespace ScreenshotLightingAssistant::UI
             g_toolHotkeyWindowOpen = false;
             RuntimeLight::CancelPersistentHotkeyCapture();
             RuntimeLight::CancelToolWindowHotkeyCapture();
+            g_externalToolWindow = external;
+            g_placeExternalToolWindow = external;
             g_toolWindow->IsOpen = true;
             g_toolWindowWasOpen = true;
+        }
+
+        void __stdcall ProcessToolWindowToggle()
+        {
+            if (!g_toolWindow) { return; }
+            const auto* io = ImGuiMCP::GetIO();
+            RuntimeLight::PollToolWindowHotkey(io && io->WantTextInput);
+            const bool currentlyOpen = g_toolWindow->IsOpen.load();
+            if (g_toolWindowWasOpen && !currentlyOpen) {
+                g_toolHotkeyWindowOpen = false;
+                RuntimeLight::CancelToolWindowHotkeyCapture();
+            }
+            g_toolWindowWasOpen = currentlyOpen;
+            if (RuntimeLight::ConsumeToolWindowToggleRequest()) {
+                logger::info("Tool-window shortcut: {}", currentlyOpen ? "closing" : "opening");
+                SetToolWindowOpen(!currentlyOpen);
+            }
         }
 
         void __stdcall Render()
@@ -3682,6 +3736,32 @@ namespace ScreenshotLightingAssistant::UI
         }
     }
 
+    // V1 actions and return values are shared with existing callers. See TOOL_WINDOW_API.md.
+    extern "C" __declspec(dllexport) int SLA_ToolWindowV1(int action) noexcept
+    {
+        try {
+            if (!g_toolWindow) { return -1; }
+            if (g_screenPlacementWindow && g_screenPlacementWindow->IsOpen.load()) { return 2; }
+            const bool open = g_toolWindow->IsOpen.load();
+            if (action == 1 && !open) {
+                SetToolWindowOpen(true, true);
+            } else if (action == 2 && open) {
+                SetToolWindowOpen(false);
+            } else if (action == 3 && open) {
+                g_toolWindow->IsOpen = false;
+                g_toolWindowWasOpen = false;
+                RuntimeLight::CancelToolWindowHotkeyCapture();
+                RuntimeLight::CancelPersistentHotkeyCapture();
+            } else if (action == 4 && !open) {
+                g_toolWindow->IsOpen = true;
+                g_toolWindowWasOpen = true;
+            }
+            return g_toolWindow->IsOpen.load() ? 1 : 0;
+        } catch (...) {
+            return -1;
+        }
+    }
+
     void Register()
     {
         if (g_registered) {
@@ -3702,6 +3782,11 @@ namespace ScreenshotLightingAssistant::UI
         const auto storage = PrepareStorageLocation(preferredRoot, legacyRoot);
         if (!storage.root.empty()) {
             g_languagePath = storage.root / "ui-language.sla";
+            g_presetWindowScalePath = storage.root / "preset-window-scale.sla";
+            if (!LoadToolWindowScale(g_presetWindowScalePath, g_presetWindowPercent, kPresetWindowScaleChoices.back())) {
+                g_presetWindowScaleError = "表示サイズを読み込めません。元のファイルは保持しています。";
+                logger::warn("Preset-window UI size preference could not be read");
+            }
             g_toolWindowScalePath = storage.root / "tool-window-scale.sla";
             std::error_code scaleFileError;
             const bool scaleFileExists = std::filesystem::exists(g_toolWindowScalePath, scaleFileError);
@@ -3713,7 +3798,8 @@ namespace ScreenshotLightingAssistant::UI
                     scaleFileExists || scaleFileError ? "preference" : "no preference file");
             }
             // ImGui already remembers the last displayed window size.
-            g_appliedToolWindowScale = ToolWindowScale(g_toolWindowPercent);
+            g_standaloneGeometry.appliedScale = g_externalGeometry.appliedScale =
+                ToolWindowScale(g_toolWindowPercent);
             RuntimeLight::ConfigurePersistentStorage(storage.root / "persistent-face.sla");
             RuntimeLight::ConfigureToolWindowHotkeyStorage(storage.root / "tool-window-hotkey.sla");
             LoadPreference(g_languagePath, g_languageError);

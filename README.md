@@ -1,6 +1,10 @@
-# Screenshot Lighting Assistant 0.5.0
+# Screenshot Lighting Assistant 0.6.0
 
 Skyrimのスクリーンショット撮影向けに、対象ActorとCameraを基準とした直感的なライト配置を提供するSKSEプラグインです。
+
+## 0.6.0 — 撮影MODとの連携
+
+対応する撮影MODの「照明」からSLAを開けるようになりました。開発者向けの呼び出し仕様は [SLA tool window API V1](TOOL_WINDOW_API.md) を参照してください。
 
 ## 0.5.0 — 背景ライトと表示サイズ
 
